@@ -50,3 +50,39 @@ test('file route: needs the token, stays in uploads, serves ranges', async (t) =
   assert.ok(fs.existsSync(path.join(data, '..', 'trash', id, 'session.json')), 'deleted chat is in the trash');
   fs.rmSync(path.join(data, '..', 'trash', id), { recursive: true });
 });
+
+test('agents route: a PC with nothing installed says so, and never signs in to a missing agent', async (t) => {
+  const port = 4490 + Math.floor(Math.random() * 100);
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'trio-test-'));
+  const { PATH, Path, ...rest } = process.env;
+  const p = spawn(process.execPath, ['server.js'], { cwd: import.meta.dirname, env: { ...rest, PATH: data, APPDATA: data, LOCALAPPDATA: data, USERPROFILE: data, HOME: data, PORT: String(port), TRIO_DATA: path.join(data, 'sessions'), TRIO_APP: '' } });
+  t.after(() => { p.kill(); fs.rmSync(data, { recursive: true, force: true }); });
+  await new Promise((ok, bad) => { p.stdout.on('data', (d) => /running/.test(d) && ok()); p.on('exit', () => bad(new Error('server exited'))); });
+
+  const base = `http://127.0.0.1:${port}`;
+  const token = (await (await fetch(base)).text()).match(/const TOKEN = '(\w+)'/)[1];
+  const agents = (u = '', o = {}) => fetch(base + '/api/agents' + u, { ...o, headers: { 'x-token': token } });
+  assert.equal((await fetch(base + '/api/agents')).status, 403, 'needs the token');
+  const all = await (await agents()).json();
+  assert.deepEqual(all.map((a) => [a.agent, a.installed, a.signedIn]), [['claude', false, false], ['gpt', false, false], ['gemini', false, false]]);
+  assert.equal((await agents('/claude/login', { method: 'POST' })).status, 400);
+  assert.equal((await agents('/nobody/install', { method: 'POST' })).status, 404);
+  assert.equal((await agents('/claude/other', { method: 'POST' })).status, 404);
+
+  // your own model pick is kept, an unknown one is refused, and '' goes back to Auto
+  const models = (body) => fetch(base + '/api/models', { method: body ? 'POST' : 'GET', headers: { 'x-token': token }, body: body && JSON.stringify(body) });
+  assert.equal((await models({ agent: 'claude', model: 'x --dangerous' })).status, 400);
+  assert.equal((await (await models({ agent: 'claude', model: 'claude-opus-5-6' })).json())[0].choice, 'claude-opus-5-6');
+  assert.equal((await (await models({ agent: 'claude', model: '' })).json())[0].choice, '');
+
+  // a goal without a project folder gets one of its own, and a missing agent ends it with a clear error
+  const chat = (u = '', body) => fetch(base + '/api/sessions' + u, { method: body ? 'POST' : 'GET', headers: { 'x-token': token }, body: body && JSON.stringify(body) }).then((r) => r.json());
+  const { id } = await chat('', {});
+  await chat(`/${id}/send`, { text: 'Build me a habit tracker please', mode: 'goal' });
+  let c;
+  do { await new Promise((r) => setTimeout(r, 50)); c = await chat(`/${id}`); } while (c.busy);
+  assert.equal(c.workspace, path.join(data, 'Trio Projects', 'build-me-a-habit-tracker'));
+  assert.ok(fs.statSync(c.workspace).isDirectory());
+  assert.match(c.messages.at(-1).error, /isn't installed/);
+  assert.ok((await chat(`/${id}/goal`, { messageId: c.messages.at(-1).id })).error, 'a failed plan cannot be continued');
+});

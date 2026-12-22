@@ -190,3 +190,51 @@ test('the text of a Word file', async () => {
   assert.equal(L.docxText(Buffer.concat([local, name, data, cen, name, eocd])), 'Owner: Meera & Dev\nCode\tTANGERINE');
   assert.equal(L.docxText(Buffer.from('not a zip')), '');
 });
+
+test('goal mode: plan, verdicts, page errors and folder names', () => {
+  const g = L.parseGoal('Here it is:\n```json\n{"summary":"A list app","done":["Add items",""],"setup":"","check":"npm test ","run":"node server.js"}\n```');
+  assert.deepEqual(g, { summary: 'A list app', size: 'small', done: ['Add items'], setup: '', check: 'npm test', run: 'node server.js' });
+  assert.equal(L.parseGoal('{"summary":"x","done":["y"],"check":"npm test\\ndel *"}'), null, 'a hidden second line is refused');
+  assert.equal(L.parseGoal('{"summary":"x","done":[]}'), null);
+  assert.equal(L.parseGoal('no plan'), null);
+  assert.equal(L.verdict('Use VERDICT: FIX or not.\n**VERDICT: DONE**'), 'done');
+  assert.equal(L.verdict('VERDICT: **FIX**'), 'fix');
+  assert.equal(L.verdict('looks good'), '');
+  const log = ['[1:2:INFO:CONSOLE(3)] "Uncaught ReferenceError: x is not defined", source: http://localhost:3000/ (3)', '[1:2:INFO:CONSOLE(0)] "Failed to load resource: 404", source: http://localhost:3000/favicon.ico (0)', '[1:2:INFO:CONSOLE(1)] "hello", source: a (1)', '[1:2:ERROR:gpu] Error'].join('\r\n');
+  assert.deepEqual(L.pageErrors(log), ['"Uncaught ReferenceError: x is not defined", source: http://localhost:3000/ (3)']);
+  assert.equal(L.slug('Build me a Civic Reporting app!'), 'build-me-a-civic-reporting');
+  assert.equal(L.slug('../..'), 'project');
+});
+
+test('models: the task sets the level, and the plan sets what is available', () => {
+  const lv = (t, o) => L.taskLevel(t, o);
+  assert.deepEqual(['What is the capital of Japan?', 'thanks!', 'Translate good night to Hindi'].map((t) => lv(t)), ['light', 'light', 'light']);
+  assert.deepEqual(['What is the best phone under 60000?', 'Write a poem about rain', 'mujhe ek website chahiye'].map((t) => lv(t)), ['standard', 'standard', 'standard']);
+  assert.deepEqual(['Debug this race condition', 'Do an in-depth market analysis', 'x'.repeat(1600)].map((t) => lv(t)), ['strong', 'strong', 'strong']);
+  assert.equal(lv('What is in this file?', { files: 1 }), 'standard');
+  const m = (slug, priority, visibility = 'list') => ({ slug, display_name: slug.toUpperCase(), priority, visibility });
+  const gpt = L.gptModels(JSON.stringify({ models: [m('gpt-6-luna', 9), m('gpt-6.3-astra', 1), m('gpt-6.2-sol', 3), m('gpt-6-sol', 8), m('gpt-hidden-sol', 0, 'hide'), m('bad slug; rm', 0)] }));
+  assert.deepEqual(gpt.map((x) => [x.id, x.tier]), [['gpt-6.3-astra', 'strong'], ['gpt-6.2-sol', 'standard'], ['gpt-6-sol', undefined], ['gpt-6-luna', 'light']]);
+  assert.equal(L.modelFor(gpt.slice(1), 'strong').id, 'gpt-6.2-sol', 'no Astra on this plan: Sol');
+  assert.equal(L.modelFor(gpt.slice(0, 1), 'light').id, 'gpt-6.3-astra');
+  assert.deepEqual(L.geminiModels('Fetching available models...\r\ngemini-helium-high\tGemini Helium (High)\r\ngemini-helium-low\tGemini Helium (Low)\r\n'), [{ id: 'gemini-helium', name: 'Gemini Helium', efforts: ['high', 'low'] }]);
+  assert.ok(L.modelProblem("You're out of usage credits. Switch to another model") && L.modelProblem("There's an issue with the selected model (x)"));
+  assert.ok(!L.modelProblem('Folder not found: C:\\x') && !L.modelProblem('Timed out after 15 minutes.'));
+});
+
+test('plan limits (texts captured from the real programs) and kinds of trouble', () => {
+  const now = new Date('Dec 23, 2026 3:50 am').getTime();
+  assert.deepEqual(L.claudeLimits('Current session: 38% used · 2h 17m of 5h · resets Dec 23, 6:20am (Asia/Kolkata)\nCurrent week (all models): 83% used · day 7 of 7 · resets Jan 2, 9am (Asia/Kolkata)\nCurrent week (Opus): 5% used\n\nLast 24h · 164 requests', now),
+    [{ name: '5 hours', left: 62, at: new Date('Dec 23, 2026 6:20 am').getTime() }, { name: 'Week', left: 17, at: new Date('Jan 2, 2027 9:00 am').getTime() }, { name: 'Week, Opus', left: 95, at: 0 }]);
+  assert.deepEqual(L.gptLimits('{"id":1,"result":{}}\n{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":0,"windowDurationMins":300,"resetsAt":1797994921},"secondary":null}}}\n'), [{ name: '5 hours', left: 100, at: 1797994921000 }]);
+  assert.deepEqual(L.geminiLimits('Gemini Models\tWeekly Limit Remaining\t99%\t2026-12-27T18:53:27Z\r\nGemini Models\tFive Hour Limit Remaining\t97%\t2026-12-23T02:32:45Z\r\n').map((l) => [l.name, l.left]), [['5 hours', 97], ['Week', 99]]);
+  assert.deepEqual([L.claudeLimits('Unknown command: /usage'), L.gptLimits(''), L.geminiLimits('')], [[], [], []]);
+  assert.deepEqual(["You've hit your limit · resets 3pm", "You've hit your usage limit. Upgrade to Pro or try again at 5:12 PM.", "You're out of usage credits.", 'RESOURCE_EXHAUSTED'].map(L.problem), Array(4).fill('limit'));
+  assert.deepEqual(['Invalid API key · Please run /login', '401 Unauthorized', 'Your access token could not be refreshed. Please log out and sign in again.'].map(L.problem), Array(3).fill('signin'));
+  assert.deepEqual(['getaddrinfo ENOTFOUND api.anthropic.com', 'error sending request for url'].map(L.problem), ['offline', 'offline']);
+  assert.equal(L.problem("Claude isn't installed on this PC. Open Agents in the sidebar to install it."), 'missing');
+  assert.deepEqual(['Folder not found: C:\\x', 'Timed out after 15 minutes.', undefined].map(L.problem), ['', '', '']);
+  const st = { text: '', inputs: {}, denials: [] };
+  for (const e of [{ type: 'assistant', message: { model: '<synthetic>', content: [{ type: 'text', text: 'Out of credits' }] } }, { type: 'result', is_error: true, result: 'Out of credits' }]) L.readClaude(e, st);
+  assert.deepEqual([st.text, st.error], ['', 'Out of credits']);
+});

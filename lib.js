@@ -81,10 +81,11 @@ export function parseMentions(text) {
   return Object.entries(parts).map(([agent, seg]) => ({ agent, task: [preamble, seg].filter(Boolean).join('\n') || text }));
 }
 
-export const planTask = (text) => `Split the user's request below into 2-4 independent subtasks that can run in parallel, and assign each one to the best agent:
+export const planTask = (text, low = []) => `Split the user's request below into 2-4 independent subtasks that can run in parallel, and assign each one to the best agent:
 - gpt: the most up-to-date facts, news and current events; web research
 - gemini: broad web research with Google Search; comparing sources; long documents
 - claude: planning, reasoning, writing, code
+Spread the work: use at least two different agents, and give explanations and facts to gpt or gemini.${low.length ? ` Give nothing to ${low.join(' or ')} if another agent can do it: almost none of that plan is left.` : ''}
 Each task must make sense on its own. Do not do the work yourself and do not use tools.
 Reply with ONLY a JSON array, for example [{"agent":"gemini","task":"..."},{"agent":"claude","task":"..."}]
 
@@ -147,7 +148,7 @@ export function readClaude(e, st) {
   const block = e.type === 'stream_event' && e.event?.type === 'content_block_start' && e.event.content_block;
   if (block?.type === 'thinking') return { activity: 'Thinking it through…' }; // otherwise long thinking looks like a hang
   if (block?.type === 'tool_use') return { activity: `Working: ${block.name}…` };
-  if (e.type === 'assistant') {
+  if (e.type === 'assistant' && e.message?.model !== '<synthetic>') { // synthetic: the CLI's own error, which the result repeats
     const blocks = e.message?.content || [];
     const text = blocks.filter((b) => b.type === 'text').map((b) => b.text).join('');
     if (text) st.text += (st.text ? '\n\n' : '') + text; // every text block: what Claude wrote before a tool call counts too
@@ -165,8 +166,8 @@ export function readClaude(e, st) {
   if (e.type === 'result') {
     const u = e.usage || {};
     st.usage = { input: (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0), output: u.output_tokens || 0 };
-    if (!st.text) st.text = e.result || '';
     if (e.is_error) st.error = e.result || e.subtype;
+    else if (!st.text) st.text = e.result || '';
   }
 }
 
@@ -285,3 +286,139 @@ export function docxText(buf) {
   }
   return '';
 }
+
+// ---- Goal mode: Claude plans and builds, Trio runs the approved commands and looks at the app, GPT and Gemini review.
+export const goalPlanTask = (goal) => `Plan how to reach the user's goal below in the project folder. Look at what is already there first. Do not build anything yet.
+Trio does the running: it runs the commands you list here (after the user approves them once), opens the app and gives you the results. While building you can only write files, so these commands must be enough for the whole job, and they cannot change later.
+- setup: installs what the project needs, or "" if nothing. Prefer few dependencies.
+- check: a command that ENDS and fails when the goal isn't met: tests, a build, a type check. Always give one; you will write what it runs.
+- run: starts the app and keeps running, or "" if there is nothing to start. A web app must print its http://localhost address; for a plain HTML page, write a small server.js without dependencies and use "node server.js".
+Each command is one line that works in Windows cmd, inside the project folder. Never deploy, publish, push, delete or touch anything outside the folder.
+Reply with ONLY this JSON object:
+{"summary":"what you will build, 1-3 simple sentences","done":["3 to 7 things the user can see or do when the goal is met"],"setup":"npm install","check":"npm test","run":"npm start","size":"small"}
+size is "small" for one screen or a simple tool, "large" for several connected parts, accounts, a database or tricky logic; it decides which model builds it.
+
+The user's goal:
+${goal}`;
+
+export function parseGoal(out) {
+  const m = String(out).match(/\{[\s\S]*\}/);
+  if (!m) return null;
+  let p;
+  try { p = JSON.parse(m[0]); } catch { return null; }
+  const cmds = ['setup', 'check', 'run'].map((k) => [k, typeof p[k] === 'string' ? p[k].trim() : '']);
+  const done = Array.isArray(p.done) ? p.done.filter((d) => typeof d === 'string' && d.trim()).slice(0, 7) : [];
+  if (!done.length || cmds.some(([, c]) => /[\r\n]/.test(c))) return null; // the user must see exactly what will run
+  return { summary: String(p.summary || ''), size: p.size === 'large' ? 'large' : 'small', done, ...Object.fromEntries(cmds) };
+}
+
+export const goalText = (g) => `${g.summary}\n\n**Done when:**\n${g.done.map((d) => `- ${d}`).join('\n')}`;
+
+const goalFacts = (g) => `The user's goal:\n${g.text}\n\nIt is done when:\n${g.done.map((d) => `- ${d}`).join('\n')}\n\nCommands Trio runs (fixed):\n- setup: ${g.setup || '(none)'}\n- check: ${g.check || '(none)'}\n- run: ${g.run || '(none)'}${g.port ? `\n\nPort: a new web app listens on ${g.port}, which is free on this PC; an existing project keeps the port it has.` : ''}`;
+
+export const goalWork = (dir, agent) => agent === 'claude'
+  ? `You are building the user's project in ${dir}. Create and edit files only inside that folder. You cannot run commands: Trio runs the setup, check and run commands after your turn and sends you the output.`
+  : `You are reviewing a project in ${dir}. Read its files; do not change anything.`;
+
+export const buildTask = (g, feedback) => feedback
+  ? `Not done yet. Fix these problems in the project, at their cause (never by weakening the check):\n\n${feedback}\n\nThen say in 1-3 simple sentences what you changed.`
+  : `${goalFacts(g)}\n\nBuild it now, completely: real, working code with no placeholders or "to do" parts, and a check that tests the behaviour the user asked for. Design it like a careful product designer: neutral colours with one accent, clear type, even spacing, works on a phone; no gradients, glows or decorative emoji unless the user asked for them. Handle errors and empty states. Finish by saying in 2-4 simple sentences what you built.`;
+
+export const goalReviewTask = (g, report, picture, open) => open
+  ? `You reviewed this project and found the problems below. Claude has changed it since, and Trio's automatic checks pass. Read only the files involved and check that each problem is fixed and the fix broke nothing. Do not look for new problems.
+
+${open}
+
+The user's goal: ${g.text}
+
+Say in one short line per problem if it is fixed.
+End with exactly one line: VERDICT: DONE if all are fixed, or VERDICT: FIX if any is not.`
+  : `Claude built this and Trio's automatic checks passed. Decide independently if the user's goal is really met. Read the important files${picture ? ' and look at the attached screenshot of the running app' : ''}.
+
+${goalFacts(g)}
+
+What Trio saw:
+${report}
+
+Report only problems that matter to the user: something on the "done when" list that is missing or broken, a real bug, lost data, a security hole, or a page that looks broken. Name the file and the fix. No style opinions or extra features, and nothing its user would hardly ever meet, such as the same page open in two tabs, or attacks on an app that only runs on this PC. At most 5, most serious first.
+End with exactly one line: VERDICT: DONE if none of these remain, or VERDICT: FIX if any does.`;
+
+export const verdict = (text = '') => [...text.matchAll(/VERDICT:\W*(DONE|FIX)\b/gi)].at(-1)?.[1].toLowerCase() ?? '';
+
+export const report = (checks) => checks.map((c) => `[${c.ok ? 'passed' : 'FAILED'}] ${c.name}${c.out ? `\n${clip(c.out, 6000, '…')}` : ''}`).join('\n\n');
+
+// Errors a page printed while Trio looked at it. A missing favicon is noise every new site has.
+export const pageErrors = (log = '') => [...new Set(log.split(/\r?\n/).filter((l) => /CONSOLE/.test(l) && /Uncaught|Error|Failed to load/i.test(l) && !/favicon\.ico/.test(l))
+  .map((l) => clip(l.replace(/^\[[^\]]*\]\s*/, ''), 500, '…')))].slice(0, 8);
+
+// "Build me a Civic Reporting app!" -> "build-me-a-civic-reporting"
+export const slug = (t) => t.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, ' ').trim().split(' ').slice(0, 5).join('-').slice(0, 40).replace(/-+$/, '') || 'project';
+
+// ---- Models: each agent has a quick, an everyday and a strong one; Trio picks by task unless you chose one yourself.
+// shortcut: a word list, not a model call, so it costs nothing and adds no wait; when unsure it says "standard". Ask a small model instead if it guesses wrong too often.
+const HARD = /\b(debug\w*|refactor\w*|architect\w*|algorithms?|prove|proof|optimi[sz]\w*|security|vulnerab\w*|migrat\w*|strateg\w*|business plan|in[- ]depth|deep(ly)?|thorough\w*|trade-?offs?|legal|contracts?|diagnos\w*|full[- ]stack|platform|from scratch|root cause|race condition|bugs?|crash\w*|not working|doesn'?t work|system design|database (design|schema))\b/i;
+const EASY = /^(hi|hey|hello|thanks?|thank you|ok(ay)?|what('s| is| are| was)|who|when|where|define|translate|convert|spell|how (many|much|old|far|tall|long))\b/i;
+const NOT_EASY = /\b(build|code|write|compare|why|explain|plan|best|latest|news|should|difference)\b/i;
+export function taskLevel(text, { files = 0, work = false } = {}) {
+  const t = String(text).trim();
+  if (t.length > 1500 || HARD.test(t)) return 'strong';
+  return !work && !files && t.length < 140 && EASY.test(t) && !NOT_EASY.test(t) ? 'light' : 'standard';
+}
+
+// GPT's own catalog, strongest first (codex debug models). Astra is the strong family, Sol the everyday one, Luna the quick one.
+export function gptModels(json) {
+  const all = (JSON.parse(json).models || []).filter((m) => m.visibility === 'list' && /^[\w.-]+$/.test(m.slug)).sort((a, b) => a.priority - b.priority);
+  const newest = (family) => all.find((m) => m.slug.includes(family))?.slug;
+  const tier = { [newest('luna')]: 'light', [newest('sol')]: 'standard', [newest('astra')]: 'strong' };
+  return all.map((m) => ({ id: m.slug, name: String(m.display_name || m.slug).replace(/^GPT-([\d.]+)[- ]/, 'GPT-$1 '), ...(tier[m.slug] && { tier: tier[m.slug] }) }));
+}
+// "gemini-helium-high<tab>Gemini Helium (High)" lines (agy models): one model with several efforts, newest first
+export function geminiModels(text) {
+  const out = [];
+  for (const [, id, effort, name] of text.matchAll(/^([\w.-]+)-(low|medium|high|xhigh)\t(.+?) \([^)]*\)\s*$/gm)) {
+    let m = out.find((x) => x.id === id);
+    if (!m) out.push((m = { id, name, efforts: [] }));
+    m.efforts.push(effort);
+  }
+  return out;
+}
+export const LEVELS = ['light', 'standard', 'strong'];
+// The model for a level; when a plan lacks it, the nearest one below, then above. Gemini has one model for all levels.
+export function modelFor(models, level) {
+  const at = LEVELS.indexOf(level);
+  return [...LEVELS.slice(0, at + 1).reverse(), ...LEVELS.slice(at + 1)].map((l) => models.find((m) => m.tier === l)).find(Boolean) || models[0];
+}
+// Errors where a smaller model may still work: not on this plan, out of its limit, or overloaded
+export const modelProblem = (error = '') => /\bmodel\b|usage limit|rate limit|limit reached|hit your|out of .*credits|quota|capacity|overloaded/i.test(error);
+
+// ---- Plan limits, as each program prints them: [{ name, left (percent), at (when it refills, ms) }]
+const span = (mins) => (mins >= 10080 ? 'Week' : mins >= 1440 ? `${Math.round(mins / 1440)} days` : `${Math.round(mins / 60)} hours`);
+const shortFirst = (list) => list.sort((a, b) => a.name.startsWith('Week') - b.name.startsWith('Week'));
+// "Dec 23, 6:20am", in this PC's time zone and without a year: the next time it can be
+export function resetAt(text, now = Date.now()) {
+  const m = /^([A-Z][a-z]{2}) (\d+)(?:,| at) (\d+)(?::(\d+))?(am|pm)$/.exec(String(text).trim());
+  if (!m) return 0;
+  const on = (year) => new Date(`${m[1]} ${m[2]}, ${year} ${m[3]}:${m[4] || '00'} ${m[5]}`).getTime();
+  const year = new Date(now).getFullYear();
+  return on(year) < now - 864e5 ? on(year + 1) : on(year);
+}
+export const claudeLimits = (text, now) => shortFirst([...String(text).matchAll(/^Current (session|week[^:\n]*): (\d+)% used(?:[^\n]*?resets ([^(\n]+))?/gm)]
+  .map(([, what, used, at]) => ({ name: what === 'session' ? '5 hours' : /all models/.test(what) ? 'Week' : `Week, ${/\((.+)\)/.exec(what)?.[1] || 'all models'}`, left: Math.max(0, 100 - used), at: resetAt(at, now) })));
+export function gptLimits(out) {
+  for (const line of String(out).split('\n')) {
+    let e;
+    try { e = JSON.parse(line); } catch { continue; }
+    const r = e.id === 2 && e.result?.rateLimits;
+    if (r) return [r.primary, r.secondary].filter(Boolean).map((w) => ({ name: span(w.windowDurationMins), left: Math.max(0, Math.round(100 - w.usedPercent)), at: (w.resetsAt || 0) * 1000 }));
+  }
+  return [];
+}
+export const geminiLimits = (out) => shortFirst([...String(out).matchAll(/^Gemini[^\t\n]*\t(Weekly|Five Hour)[^\t\n]*\t(\d+)%\t(\S+)/gm)]
+  .map(([, w, left, at]) => ({ name: w === 'Weekly' ? 'Week' : '5 hours', left: Number(left), at: Date.parse(at) || 0 })));
+
+// What kind of trouble an error is, so the card can say what to do instead of only repeating it.
+export const problem = (e = '') =>
+  /isn't installed on this PC/.test(e) ? 'missing'
+  : /(hit|reached|exceeded|exhausted) (your|the) [^.]*(limit|quota|capacity)|usage limit|limit reached|out of [^.]*credits|quota|RESOURCE_EXHAUSTED|rate limit/i.test(e) ? 'limit'
+  : /\/login\b|not (logged|signed) in|(log|sign) ?in again|please (log|sign) ?in|unauthori[sz]ed|unauthenticated|\b401\b|token (has |was )?(expired|revoked)/i.test(e) ? 'signin'
+  : /ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|getaddrinfo|network error|connection error|could not connect|error sending request|no such host|dial tcp/i.test(e) ? 'offline' : '';

@@ -1,10 +1,12 @@
 // Trio: one chat where Claude, GPT and Gemini work together, on your own subscriptions through their official CLIs.
 // Start: node server.js, then open http://127.0.0.1:4317
 import http from 'node:http';
+import net from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import crypto from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import * as L from './lib.js';
 
@@ -12,15 +14,61 @@ const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const DATA = process.env.TRIO_DATA || path.join(ROOT, 'data', 'sessions'); // tests point this at a temp folder
 const PORT = Number(process.env.PORT) || 4317;
 const TOKEN = crypto.randomBytes(24).toString('hex'); // every API call must carry it; only the page served here knows it
-const NPM = path.join(process.env.APPDATA || '', 'npm', 'node_modules');
-const CLI = {
-  claude: [path.join(NPM, '@anthropic-ai', 'claude-code', 'bin', 'claude.exe')],
-  gpt: [process.execPath, path.join(NPM, '@openai', 'codex', 'bin', 'codex.js')],
-  gemini: [path.join(process.env.LOCALAPPDATA || '', 'agy', 'bin', 'agy.exe')], // Google's Antigravity CLI, on your Google sign-in
+const PATHS = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
+const NPM = [path.join(process.env.APPDATA || '', 'npm'), ...PATHS].map((d) => path.join(d, 'node_modules')); // npm's global folder sits on PATH (nvm, custom prefixes)
+const EXE = process.platform === 'win32' ? '.exe' : '';
+// Where each CLI can be: its npm package, its own installer's folder, or any folder on PATH.
+const AGENT_CLI = {
+  claude: { npm: ['@anthropic-ai', 'claude-code', 'bin', 'claude.exe'], dirs: [path.join(os.homedir(), '.local', 'bin')], exe: 'claude',
+    status: ['auth', 'status'], login: ['auth', 'login'], install: 'irm https://claude.ai/install.ps1 | iex' },
+  gpt: { npm: ['@openai', 'codex', 'bin', 'codex.js'], dirs: [path.join(process.env.LOCALAPPDATA || '', 'Programs', 'OpenAI', 'Codex', 'bin')], exe: 'codex',
+    status: ['login', 'status'], login: ['login'], install: 'irm https://chatgpt.com/codex/install.ps1 | iex' },
+  gemini: { npm: null, dirs: [path.join(process.env.LOCALAPPDATA || '', 'agy', 'bin')], exe: 'agy', // Google's Antigravity CLI, on your Google sign-in
+    status: ['login', '--status'], login: ['login'], install: 'irm https://antigravity.google/cli/install.ps1 | iex' },
 };
+// Looked up on every use, so an agent installed while Trio runs works without a restart.
+function findCli(agent) {
+  if (process.env.TRIO_CLI) return [process.execPath, process.env.TRIO_CLI, agent]; // tests: one stand-in script plays all three
+  const w = AGENT_CLI[agent];
+  const f = [...(w.npm ? NPM.map((d) => path.join(d, ...w.npm)) : []), ...[...w.dirs, ...PATHS].map((d) => path.join(d, w.exe + EXE))].find((x) => fs.existsSync(x));
+  return f ? (f.endsWith('.js') ? [process.execPath, f] : [f]) : null;
+}
+// One of the CLIs' own quick commands (status, models, limits): what it printed, or '' if it failed. With `until`, a program that keeps running is ended once it printed that.
+const output = (agent, args, { input = '', until } = {}) => new Promise((resolve) => {
+  const cli = findCli(agent);
+  if (!cli) return resolve('');
+  const p = execFile(cli[0], [...cli.slice(1), ...args], { env: ENV, timeout: 30e3, windowsHide: true, maxBuffer: 20e6 }, (err, out) => resolve(err && !until ? '' : out || ' '));
+  p.stdin.on('error', () => {}); // it may exit before reading
+  if (!until) return p.stdin.end(input);
+  let seen = '';
+  p.stdin.write(input);
+  p.stdout.on('data', (d) => { if (until.test(seen += d)) p.stdin.end(); });
+});
+// Installed and signed in? Only the yes/no leaves this function: the CLIs also print the account's email.
+const agentStatus = () => Promise.all(Object.keys(L.AGENTS).map(async (agent) => {
+  const installed = Boolean(findCli(agent)), out = await output(agent, AGENT_CLI[agent].status);
+  return { agent, name: L.AGENTS[agent], install: AGENT_CLI[agent].install, installed, signedIn: Boolean(out) && !/"loggedIn"\s*:\s*false/.test(out) };
+}));
+// Sign-in and install run in a window of their own, so you see the browser hand-off and any error.
+function openConsole(agent, what) {
+  if (process.platform !== 'win32') throw httpError(400, `Run this in a terminal: ${AGENT_CLI[agent].install}`);
+  const q = (x) => `'${x.replace(/'/g, "''")}'`, cli = findCli(agent);
+  if (what === 'login' && !cli) throw httpError(400, `Install ${L.AGENTS[agent]} first.`);
+  const title = `Trio: ${what === 'login' ? 'sign in to' : 'install'} ${L.AGENTS[agent]}`;
+  const ps = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const cmd = what === 'login' ? `& ${cli.map(q).join(' ')} ${AGENT_CLI[agent].login.join(' ')}`
+    : `& ${q(ps)} -NoProfile -ExecutionPolicy Bypass -Command ${q(AGENT_CLI[agent].install)}`; // in a PowerShell of its own: these scripts exit on failure, which would close the window on the error
+  const script = `${cmd}; Write-Host ''; Write-Host 'Done? Close this window and go back to Trio.'`; // single quotes only, so it sits safely inside cmd's double quotes
+  // start gives the window its own console: with no input attached, PowerShell would quit at once
+  spawn(process.env.ComSpec || 'cmd.exe', [`/d /c start "${title}" "${ps}" -NoProfile -ExecutionPolicy Bypass -NoExit -Command "${script}"`],
+    { env: ENV, windowsHide: true, windowsVerbatimArguments: true }).on('error', (e) => console.error(`Couldn't open a window: ${e.message}`));
+}
 const READ = { claude: L.readClaude, gpt: L.readCodex, gemini: L.readGemini };
 // Children never see Claude/Anthropic variables from whatever started this server, so Claude runs on your own Pro sign-in.
-const ENV = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE|ANTHROPIC)/i.test(k)));
+const ENV = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE|ANTHROPIC|TRIO_|PORT$)/i.test(k))); // nor Trio's own port, which your apps would then fight over
+const PATH_KEY = Object.keys(ENV).find((k) => /^path$/i.test(k)) || 'PATH';
+ENV[PATH_KEY] = [ENV[PATH_KEY], path.dirname(process.execPath)].filter(Boolean).join(path.delimiter); // a PC without Node.js still runs what the agents build, with the copy Trio ships
+const hasNpm = () => PATHS.some((d) => fs.existsSync(path.join(d, EXE ? 'npm.cmd' : 'npm')));
 const TIMEOUT = 15 * 60e3;
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
 const PICTURE = /\.(png|jpe?g|gif|webp|svg|mp4|webm|mov|mp3|wav|ogg|m4a)$/i; // media agents may make and the chat shows
@@ -34,23 +82,70 @@ const MEDIA = {
 const HOME = process.env.USERPROFILE || process.env.HOME || '';
 const UPLOAD = /^\w[\w.-]*$/; // the only names the upload handler creates
 
-// Fast: quicker, cheaper thinking on every agent (and Sonnet for Claude). Deep: each agent's default model, thinking hard.
-const SPEEDS = ['fast', 'deep'];
-const effort = (speed) => (speed === 'deep' ? 'high' : 'low');
-const speedArgs = (agent, speed) => agent === 'gpt' ? ['-c', `model_reasoning_effort=${effort(speed)}`]
-  : [...(agent === 'claude' && speed !== 'deep' ? ['--model', 'sonnet'] : []), '--effort', effort(speed)];
+// Auto: model and effort follow the task. Fast: never the strong model, little thinking. Deep: the strong model, thinking hard.
+const SPEEDS = ['auto', 'fast', 'deep'];
+// What each agent can use. GPT's and Gemini's lists are replaced at start by what your own plan offers; Claude's CLI has no list.
+// shortcut: Claude's ids are fixed here (its "opus" and "sonnet" names still point to 5.5 in this CLI); update them when new ones come out.
+const MODELS = {
+  claude: [['Opus 5.6', 'strong'], ['Sonnet 5.6', 'standard'], ['Haiku 5.5', 'light'], ['Opus 5.5'], ['Sonnet 5.5'], ['Haiku 4.5'], ['Opus 5'], ['Sonnet 5'], ['Opus 4.8'], ['Opus 4.7'], ['Opus 4.6']]
+    .map(([name, tier]) => ({ id: `claude-${name.toLowerCase().replace(/[ .]/g, '-')}`, name, ...(tier && { tier }) })), // not Fable: it needs paid credits on top of a plan
+  gpt: [{ id: 'gpt-6.3-astra', name: 'GPT-6.3 Astra', tier: 'strong' }, { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol', tier: 'standard' }, { id: 'gpt-6-luna', name: 'GPT-6 Luna', tier: 'light' }],
+  gemini: [{ id: 'gemini-helium', name: 'Gemini Helium', efforts: ['low', 'medium', 'high'] }],
+};
+const CHOICES = path.join(DATA, 'models.json'); // your own picks: { gpt: 'gpt-6.2-sol' }; an agent that isn't here is on Auto
+let choices = {};
+try { choices = Object(JSON.parse(fs.readFileSync(CHOICES, 'utf8'))); } catch { /* none yet */ }
+
+async function refreshModels() {
+  for (const [agent, args, read] of [['gpt', ['debug', 'models'], L.gptModels], ['gemini', ['models'], L.geminiModels]]) {
+    try { const list = read(await output(agent, args) || '{}'); if (list.length) MODELS[agent] = list; } catch (e) { console.warn(`Couldn't read ${L.AGENTS[agent]}'s models: ${e.message}`); }
+  }
+}
+
+// How much of each plan is left. The programs tell without using any of it: Claude's /usage is a command, not a question.
+const LIMITS = {
+  claude: async () => { const o = await output('claude', ['-p', '--output-format', 'json', '--safe-mode', '--no-session-persistence', '--model', 'claude-haiku-5-5', '--tools', ''], { input: '/usage' }); return L.claudeLimits(JSON.parse(o.slice(o.indexOf('{')) || '{}').result); },
+  gpt: async () => L.gptLimits(await output('gpt', ['app-server'], { until: /"id":2\b/, input: [{ id: 1, method: 'initialize', params: { clientInfo: { name: 'trio', title: 'Trio', version: '1.0.0' } } }, { method: 'initialized' }, { id: 2, method: 'account/rateLimits/read' }].map((x) => JSON.stringify(x) + '\n').join('') })),
+  gemini: async () => L.geminiLimits(await output('gemini', ['usage'])),
+};
+const limits = {};
+let limitsAt = 0, limitsJob = null;
+function refreshLimits(maxAge = 5 * 60e3) {
+  if (Date.now() - limitsAt < maxAge) return Promise.resolve();
+  return limitsJob ||= Promise.all(Object.keys(LIMITS).map(async (a) => {
+    try { const l = await LIMITS[a](); if (l.length) limits[a] = l; } catch (e) { console.warn(`Couldn't read ${L.AGENTS[a]}'s limits: ${e.message}`); }
+  })).then(() => {
+    limitsAt = Date.now();
+    limitsJob = null;
+    for (const s of sessions.values()) if (s.rt.clients.size) pushState(s);
+  });
+}
+// The tightest of an agent's limits, in percent. One that has refilled since we asked counts as full; unknown counts as full too.
+const left = (agent) => Math.min(100, ...(limits[agent] || []).filter((l) => !l.at || l.at > Date.now()).map((l) => l.left));
+const LOW = 10;
+
+const modelArgs = (agent, m, effort) => agent === 'gpt' ? ['-m', m.id, '-c', `model_reasoning_effort=${effort}`]
+  : agent === 'claude' ? ['--model', m.id, '--effort', effort]
+  : ['--model', `${m.id}-${m.efforts.includes(effort) ? effort : m.efforts[0]}`];
+function pick(agent, speed = 'auto', level = 'standard') {
+  const own = MODELS[agent].find((m) => m.id === choices[agent]);
+  if (speed === 'deep') level = 'strong';
+  if (level === 'strong' && (speed === 'fast' || (speed === 'auto' && left(agent) < LOW))) level = 'standard'; // Auto saves the last of your plan
+  const m = own || L.modelFor(MODELS[agent], level), effort = speed === 'fast' ? 'low' : { light: 'low', standard: 'medium', strong: 'high' }[level];
+  return { name: m.name, id: m.id, level, own: Boolean(own), args: modelArgs(agent, m, effort) };
+}
 // Internal jobs (planning, memory) need no tools, so Claude skips its ~20k-token default setup.
-const CLAUDE_QUICK = ['-p', '--output-format', 'stream-json', '--verbose', '--safe-mode', '--permission-prompts', 'none', ...speedArgs('claude', 'fast'),
+const CLAUDE_QUICK = ['-p', '--output-format', 'stream-json', '--verbose', '--safe-mode', '--permission-prompts', 'none',
   '--no-session-persistence', '--system-prompt', 'You are a precise assistant inside a team chat app. Follow the instructions in the message exactly.', '--tools', ''];
 // Gemini reads and searches; writing, commands and downloads are refused outright, and it carries on without them (tested).
 const GEMINI = ['--input-format', 'stream-json', '--output-format', 'stream-json', '--no-server', '--settings',
   JSON.stringify({ permissions: { deny: ['write_file(*)', 'command(*)', 'download_url(*)', 'execute_url(*)'] } })];
 // Without a project folder Claude only reads and searches: each tool's instructions cost tokens on every message.
-const claudeArgs = (dir, { resume, edits, rules = [], build = true } = {}) => [
+const claudeArgs = (dir, { resume, edits, rules = [], build = true, shell = build } = {}) => [
   '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--safe-mode',
   '--permission-prompts', 'none', // whatever needs your OK is refused and comes back as an approval card
   '--add-dir', dir,
-  '--tools', 'Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch', ...(build ? ['Write', 'Edit', 'PowerShell', 'Bash', 'TaskCreate', 'TaskUpdate'] : []),
+  '--tools', 'Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch', ...(build ? ['Write', 'Edit', 'TaskCreate', 'TaskUpdate'] : []), ...(shell ? ['PowerShell', 'Bash'] : []),
   '--allowedTools', 'WebSearch', 'WebFetch', ...rules,
   ...(resume ? ['--resume', resume] : []),
   ...(edits ? ['--permission-mode', 'acceptEdits'] : []),
@@ -61,9 +156,17 @@ const agyBuild = (s, resume) => ['--mode', 'accept-edits', '--input-format', 'st
   '--settings', JSON.stringify({ permissions: { allow: s.allowed.map((c) => `command(${c})`), deny: ['download_url(*)', 'execute_url(*)'] } }),
   '--add-dir', dirOf(s), ...(resume ? ['--conversation', resume] : [])];
 const claudeRules = (s) => s.allowed.flatMap((c) => [`PowerShell(${c})`, `Bash(${c})`]);
-const codexArgs = (dir, images = [], search = true, speed = 'fast') => [
+// Without a Windows sandbox GPT's every command is refused, even reading a file. "elevated" is the stronger one, but needs a one-time admin setup
+// (Codex notes it in its config) and can't start inside AppData (tested: commands land in C:\); "unelevated" needs neither, and also blocks writing.
+function sandbox(dir) {
+  let config = '';
+  try { config = fs.readFileSync(path.join(HOME, '.codex', 'config.toml'), 'utf8'); } catch { /* no config yet */ }
+  const ready = /^\[windows\][^[]*?^\s*sandbox\s*=\s*"elevated"/m.test(config), hidden = path.resolve(dir).toLowerCase().startsWith(path.join(HOME, 'AppData').toLowerCase() + path.sep);
+  return ready && !hidden ? 'elevated' : 'unelevated';
+}
+const codexArgs = (dir, model, images = [], search = true) => [
   ...(search ? ['--search'] : []), 'exec', '--json', '--skip-git-repo-check', '--ephemeral', '--ignore-user-config',
-  '-c', 'approval_policy=never', '--sandbox', 'read-only', '-c', 'windows.sandbox="elevated"', ...speedArgs('gpt', speed), // without a Windows sandbox every command is refused, even reading a file
+  '-c', 'approval_policy=never', '--sandbox', 'read-only', '-c', `windows.sandbox="${sandbox(dir)}"`, ...model,
   ...images.flatMap((f) => ['-i', f]), // before -C, which ends the image list
   '-C', dir, '-',
 ];
@@ -86,6 +189,7 @@ function load() {
     try { s = JSON.parse(fs.readFileSync(path.join(DATA, id, 'session.json'), 'utf8')); } catch { continue; }
     s.allowed ||= [];
     for (const m of s.messages) if (m.status === 'running') Object.assign(m, { status: 'error', error: 'Interrupted: the app was closed while this was running.' });
+    for (const m of s.messages) if (m.goal?.state === 'running') Object.assign(m.goal, { state: 'stopped', step: 'Trio was closed while this was running.' });
     sessions.set(id, live(Object.assign(s, { id })));
   }
 }
@@ -134,6 +238,7 @@ const log = (s, m) =>
 const state = (s) => ({
   title: s.title, busy: s.rt.busy, folding: s.rt.folding, brief: s.brief, folded: s.folded, workspace: s.workspace, allowed: s.allowed,
   handoffTokens: Math.round(packet(s, 'claude', '').length / 4),
+  low: Object.fromEntries(Object.keys(L.AGENTS).map((a) => [a, left(a)]).filter(([, n]) => n < LOW)),
   run: { cmd: s.rt.run?.cmd || s.runCmd || guessRun(s), running: Boolean(s.rt.run?.running), url: s.rt.run?.url || '' },
 });
 
@@ -152,7 +257,7 @@ function workNote(s, agent) {
 }
 
 // What an agent reads: the brief, the messages not yet folded into it, and its task. Same size whichever agent you switch to.
-function packet(s, agent, task, { group, files = [], skip } = {}) {
+function packet(s, agent, task, { group, files = [], skip, work = workNote(s, agent) } = {}) {
   const dir = dirOf(s);
   return L.buildPacket({
     agent, task, brief: s.brief,
@@ -160,15 +265,29 @@ function packet(s, agent, task, { group, files = [], skip } = {}) {
     files: files.map((f) => path.join(dir, 'uploads', f)).map((f) => (fs.existsSync(f + '.txt') ? `${f} (its text: ${f}.txt)` : f)),
     transcriptPath: path.join(dir, 'transcript.md'),
     uploadsPath: path.join(dir, 'uploads'),
-    work: workNote(s, agent),
+    work,
   });
 }
 
-// Run one CLI with the prompt on stdin; `on` gets live text and activity. Resolves (never rejects) with the outcome.
-function call(s, agent, prompt, { args, cwd, on = () => {}, procs = s.rt.procs, timeout = TIMEOUT }) {
+// Run an agent. When Trio picked a model this plan can't use right now, try the next smaller one, as long as nothing was written yet.
+async function call(s, agent, prompt, opts) {
+  for (;;) {
+    let wrote = false;
+    const st = await callOnce(s, agent, prompt, { ...opts, on: (o) => { wrote ||= Boolean(o.delta?.trim()); opts.on?.(o); } });
+    st.model = opts.model?.name;
+    const next = st.error && !st.stopped && !wrote && !st.denials.length && L.modelProblem(st.error) && opts.lower?.();
+    if (!next) return st;
+    opts.on?.({ activity: `${opts.model.name} isn't available right now, so ${next.model.name} takes over` });
+    opts = { ...opts, ...next };
+  }
+}
+
+// One CLI run with the prompt on stdin; `on` gets live text and activity. Resolves (never rejects) with the outcome.
+function callOnce(s, agent, prompt, { args, cwd, on = () => {}, procs = s.rt.procs, timeout = TIMEOUT }) {
   const st = { text: '', session: '', error: '', inputs: {}, denials: [], stopped: false };
-  const [cmd, ...pre] = CLI[agent];
-  if (!fs.existsSync(pre[0] || cmd)) return Promise.resolve({ ...st, error: `${L.AGENTS[agent]}'s CLI is not installed (missing ${pre[0] || cmd}).` });
+  const cli = findCli(agent);
+  if (!cli) return Promise.resolve({ ...st, error: `${L.AGENTS[agent]} isn't installed on this PC. Open Agents in the sidebar to install it.` });
+  const [cmd, ...pre] = cli;
   if (!isDir(cwd)) return Promise.resolve({ ...st, error: `Folder not found: ${cwd}` });
   return new Promise((resolve) => {
     const p = spawn(cmd, [...pre, ...args], { cwd, env: ENV, windowsHide: true });
@@ -236,18 +355,21 @@ async function run(s, m, agent, prompt, opts) {
     },
   });
   const text = (st.text || m.text).trim();
-  const ok = !st.error && Boolean(text || st.denials.length);
+  const files = pictures(s, agent, st.session, opts.cwd, started);
+  const ok = !st.error && Boolean(text || files.length || st.denials.length); // a picture without words is an answer too
   update(s, m, {
     text,
     status: st.stopped ? 'stopped' : ok ? 'done' : 'error',
     error: ok ? '' : st.error || 'No answer came back.',
+    problem: ok || st.stopped ? '' : L.problem(st.error),
     ...(st.session && { cliSession: st.session }),
     ...(st.usage && { usage: st.usage }),
-    ...(st.denials.length && (agent !== 'gemini' || s.workspace) && { approvals: st.denials }), // research-mode Gemini is refused on purpose
+    ...(st.model && { model: st.model }),
+    ...(files.length && { files }),
+    ...(st.denials.length && opts.asks && { approvals: st.denials }),
   });
-  const files = pictures(s, agent, st.session, opts.cwd, started);
-  if (files.length) update(s, m, { files });
   if (ok) log(s, m);
+  if (m.problem === 'limit') refreshLimits(0);
   return m;
 }
 
@@ -274,20 +396,28 @@ function pictures(s, agent, session, cwd, since) {
   }
 }
 
-function ask(s, agent, task, { group, files = [], kind = 'answer', show = '', skip, speed } = {}) {
+function ask(s, agent, task, { group, files = [], kind = 'answer', show = '', skip, speed, level = L.taskLevel(task, { files: files.length, work: Boolean(s.workspace) }) } = {}) {
   const dir = dirOf(s);
   const prompt = packet(s, agent, task, { group, files, skip });
-  const opts = setup(s, agent, { images: files.filter((f) => IMAGE.test(f)).map((f) => path.join(dir, 'uploads', f)), speed });
-  const m = add(s, { role: 'agent', agent, kind, group, task: show, status: 'running', cwd: opts.cwd, speed });
+  const opts = setup(s, agent, { images: files.filter((f) => IMAGE.test(f)).map((f) => path.join(dir, 'uploads', f)), speed, level });
+  const m = add(s, { role: 'agent', agent, kind, group, task: show, status: 'running', cwd: opts.cwd, speed, level, model: opts.model.name });
   return work(s, m, agent, prompt, opts);
 }
 
 // How each CLI starts. With a project folder, Claude and Gemini build in it; GPT reads it (Codex can't write on Windows: tested).
-function setup(s, agent, { images = [], resume, edits = false, rules = [], speed = 'fast' } = {}) {
-  const dir = dirOf(s), w = s.workspace;
-  if (agent === 'claude') return { cwd: w || dir, args: [...claudeArgs(dir, { resume, edits: Boolean(w) || edits, rules: [...claudeRules(s), ...rules], build: Boolean(w) }), ...speedArgs(agent, speed)] };
-  if (agent === 'gpt') return { cwd: w || dir, args: codexArgs(w || dir, images, true, speed) };
-  return { cwd: w || dir, args: [...(w ? agyBuild(s, resume) : GEMINI), ...speedArgs(agent, speed)] };
+// readOnly: a reviewer, which looks at the project but never changes it.
+function setup(s, agent, o = {}) {
+  const { images = [], resume, edits = false, rules = [], speed, level, shell = true, readOnly = false } = o;
+  const dir = dirOf(s), w = s.workspace, cwd = w || dir, model = pick(agent, speed, level);
+  const args = agent === 'claude' ? [...claudeArgs(dir, { resume, edits: Boolean(w) || edits, rules: [...claudeRules(s), ...rules], build: Boolean(w) && !readOnly, shell: shell && Boolean(w) && !readOnly }), ...model.args]
+    : agent === 'gpt' ? codexArgs(cwd, model.args, images)
+    : [...(w && !readOnly ? agyBuild(s, resume) : [...GEMINI, ...(w ? ['--add-dir', dir] : [])]), ...model.args];
+  const lower = () => { // your own pick is never swapped behind your back
+    const l = L.LEVELS[L.LEVELS.indexOf(model.level) - 1];
+    return !model.own && l && pick(agent, 'auto', l).id !== model.id ? setup(s, agent, { ...o, speed: speed === 'fast' ? 'fast' : 'auto', level: l }) : null;
+  };
+  const asks = !readOnly && shell && (agent !== 'gemini' || Boolean(w)); // otherwise what is refused is refused on purpose, and no card asks for your OK
+  return { cwd, args, model, lower, asks };
 }
 
 // In a project, one agent works at a time (so edits never collide), and each step records the files it changed.
@@ -304,7 +434,7 @@ async function work(s, m, agent, prompt, opts) {
     await run(s, m, agent, prompt, opts);
     const changes = changed(snap, snapshot(s.workspace));
     if (changes.length) update(s, m, { changes });
-    const want = m.status === 'done' && L.runRequest(m.text);
+    const want = m.status === 'done' && m.kind !== 'build' && L.runRequest(m.text); // in Goal mode Trio starts the app itself
     if (want && (s.allowed.includes(want) || want === s.runCmd)) startRun(s, want);
     else if (want) update(s, m, { approvals: [...(m.approvals || []), { tool: 'run', command: want, what: `Start in the Run panel: ${want}` }] });
     return m;
@@ -398,7 +528,10 @@ function stopRun(s) {
 }
 
 // Planning and memory updates are small: a stuck agent gets 3 minutes, then the next one takes over.
-const quick = (s, agent) => ({ cwd: dirOf(s), timeout: 3 * 60e3, args: agent === 'claude' ? CLAUDE_QUICK : agent === 'gpt' ? codexArgs(dirOf(s), [], false) : [...GEMINI, ...speedArgs(agent, 'fast')] });
+const quick = (s, agent, level = 'light') => { // Trio's own small jobs: a fixed small model, whatever you picked for chatting
+  const model = L.modelFor(MODELS[agent], level), args = modelArgs(agent, model, 'low');
+  return { model, cwd: dirOf(s), timeout: 3 * 60e3, args: agent === 'claude' ? [...CLAUDE_QUICK, ...args] : agent === 'gpt' ? codexArgs(dirOf(s), args, [], false) : [...GEMINI, ...args] };
+};
 
 // One turn at a time per chat; the HTTP request returns at once and progress streams over SSE.
 function turn(s, job) {
@@ -413,6 +546,7 @@ function turn(s, job) {
     .finally(() => {
       s.rt.busy = false;
       pushState(s);
+      refreshLimits();
       fold(s).catch((e) => console.error(e));
     });
 }
@@ -420,6 +554,7 @@ function turn(s, job) {
 async function sendJob(s, { text, files, mode, agent, speed }) {
   const group = newId();
   log(s, add(s, { role: 'user', text, files, group }));
+  if (mode === 'goal') return goal(s, text, group, files, speed);
   const parts = L.parseMentions(text); // @mentions override the mode
   if (parts) await Promise.all(parts.map((p) => ask(s, p.agent, p.task, { group, files, speed, show: parts.length > 1 ? p.task : '' })));
   else if (mode === 'all') await Promise.all(Object.keys(L.AGENTS).map((a) => ask(s, a, text, { group, files, speed })));
@@ -430,11 +565,12 @@ async function sendJob(s, { text, files, mode, agent, speed }) {
 // Auto-split: Claude plans, the parts run in parallel on the best agents, then Claude combines them.
 async function split(s, text, group, files, speed) {
   const plan = add(s, { role: 'agent', agent: 'claude', kind: 'plan', group, status: 'running' });
-  const st = await call(s, 'claude', packet(s, 'claude', L.planTask(text), { group }), quick(s, 'claude'));
+  const st = await call(s, 'claude', packet(s, 'claude', L.planTask(text, Object.keys(L.AGENTS).filter((a) => left(a) < LOW)), { group }), quick(s, 'claude', 'standard'));
   if (st.stopped) return update(s, plan, { status: 'stopped' });
   const steps = !st.error && L.parsePlan(st.text);
   update(s, plan, {
     status: 'done',
+    model: st.model,
     ...(st.usage && { usage: st.usage }),
     text: steps
       ? steps.map((x) => `- **${L.AGENTS[x.agent]}**: ${x.task}`).join('\n')
@@ -443,10 +579,185 @@ async function split(s, text, group, files, speed) {
   log(s, plan);
   if (!steps) return ask(s, 'claude', text, { group, files, speed });
   const note = `\n\n(This is one part of a bigger request that teammates are handling in parallel. Do only this part. The whole request: "${L.clip(text, 800, '…')}")`;
-  const parts = await Promise.all(steps.map((x) => ask(s, x.agent, x.task + note, { group, files, speed, kind: 'subtask', show: x.task })));
+  const parts = await Promise.all(steps.map((x) => ask(s, x.agent, x.task + note, { group, files, speed, kind: 'subtask', show: x.task, level: L.taskLevel(x.task, { files: files.length, work: true }) })));
   if (s.rt.stopped) return;
   const results = parts.map((m) => ({ agent: m.agent, task: m.task, text: m.status === 'done' ? m.text : m.error || 'no result', error: m.status !== 'done' }));
-  await ask(s, 'claude', L.mergeTask(text, results), { group, files, speed, kind: 'merge' });
+  await ask(s, 'claude', L.mergeTask(text, results), { group, files, speed, kind: 'merge', level: L.taskLevel(text, { work: true }) });
+}
+
+// ---- Goal mode. One approval covers the plan's commands; then build -> run and look -> review repeats until it works.
+const ROUNDS = 5; // then Trio stops and asks, so a goal it can't reach never eats your whole plan limit
+const EDGE = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles].map((d) => path.join(d || '', 'Microsoft', 'Edge', 'Application', 'msedge.exe'));
+const MANIFEST = /(^|\/)(package\.json|requirements[^/]*\.txt|pyproject\.toml)$/;
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function newProject(text) {
+  const base = path.join(HOME, 'Trio Projects', L.slug(text));
+  let dir = base;
+  for (let i = 2; fs.existsSync(dir); i++) dir = `${base}-${i}`;
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+// The first port nothing answers on, so the apps of two chats never fight over 3000.
+async function freePort() {
+  const taken = (port) => new Promise((r) => { const c = net.connect({ port, host: 'localhost' }, () => { c.destroy(); r(true); }).on('error', () => r(false)); });
+  let port = 3000;
+  while (await taken(port)) port++;
+  return port;
+}
+
+async function goal(s, text, group, files, speed) {
+  if (!s.workspace) { s.workspace = newProject(text); save(s); pushState(s); }
+  const planner = setup(s, 'claude', { speed, level: 'strong', readOnly: true }); // a good plan saves whole rounds
+  const m = add(s, { role: 'agent', agent: 'claude', kind: 'goal', group, status: 'running', speed, model: planner.model.name });
+  const port = freePort(); // looks while Claude plans
+  const st = await call(s, 'claude', packet(s, 'claude', L.goalPlanTask(text), { group, files, work: `The project folder is ${s.workspace}.${hasNpm() ? '' : " npm is not installed on this PC: use only Node's built-in modules, leave setup empty, and test with node."}` }), {
+    ...planner,
+    on: (o) => o.activity && emit(s, 'activity', { id: m.id, text: L.clip(o.activity, 300, '…') }),
+  });
+  if (st.stopped) return update(s, m, { status: 'stopped' });
+  const plan = !st.error && L.parseGoal(st.text);
+  if (!plan) return update(s, m, { status: 'error', error: st.error || "Claude's plan couldn't be read. Send the goal again, maybe with a bit more detail.", text: st.error ? '' : st.text });
+  const need = [...new Set([plan.setup, plan.check, plan.run])].filter((c) => c && !s.allowed.includes(c));
+  update(s, m, {
+    status: 'done', text: L.goalText(plan), model: st.model, ...(st.usage && { usage: st.usage }),
+    goal: { ...plan, text, files, port: await port, round: 0, max: ROUNDS, state: need.length ? 'waiting' : 'running', step: '', feedback: '', session: '', open: {}, passed: [] },
+    ...(need.length && { approvals: need.map((command) => ({ tool: 'goal', command, what: command })) }),
+  });
+  log(s, m);
+  if (!need.length) await goalLoop(s, m);
+}
+
+async function goalLoop(s, m) {
+  const g = m.goal, speed = m.speed, level = g.size === 'large' ? 'strong' : 'standard';
+  const set = (patch) => { Object.assign(g, patch); update(s, m, {}); };
+  const halted = () => s.rt.stopped && (set({ state: 'stopped', step: 'You stopped it.' }), true);
+  if (g.round && !g.feedback) g.feedback = 'You were interrupted. Finish whatever is incomplete; if nothing is, change nothing.';
+  set({ state: 'running', max: g.round + ROUNDS });
+  while (g.round < g.max) {
+    const show = `round ${g.round + 1}`;
+    set({ round: g.round + 1, step: g.feedback ? 'Claude is fixing problems' : 'Claude is building' });
+    const opts = setup(s, 'claude', { resume: g.session, speed, level, shell: false });
+    const task = L.buildTask(g, g.feedback);
+    const prompt = g.session ? task : packet(s, 'claude', g.feedback ? `${L.buildTask(g)}\n\nThe project is partly built. ${task}` : task, { group: m.group, files: g.files, work: L.goalWork(s.workspace, 'claude') });
+    const c = add(s, { role: 'agent', agent: 'claude', kind: 'build', group: newId(), task: show, status: 'running', cwd: opts.cwd, speed, model: opts.model.name });
+    await work(s, c, 'claude', prompt, opts);
+    if (halted()) return;
+    if (c.status !== 'done') return set({ state: 'stuck', step: `Claude couldn't finish this round: ${c.error}`, session: '' }); // Keep going starts a fresh Claude session
+    set({ session: c.cliSession || '' });
+
+    set({ step: 'Trio is running and testing it' });
+    const checks = [], picture = await verify(s, g, c, checks);
+    if (halted()) return;
+    const bad = checks.filter((x) => !x.ok);
+    if (bad.length) { set({ feedback: L.report(bad) }); continue; }
+    g.feedback = ''; // it works; from here only a reviewer can send it back
+
+    // One full review each. After that a reviewer only checks its own open points: fresh hunts every round never end and eat your limits.
+    const who = Object.keys(g.open).length ? Object.keys(g.open) : ['gpt', 'gemini'], names = (list) => list.map((a) => L.AGENTS[a]).join(' and ');
+    set({ step: `${names(who)} ${who.length > 1 ? 'are' : 'is'} reviewing it` });
+    const group = newId();
+    const reviews = await Promise.all(who.map((a) => {
+      const images = picture ? [path.join(dirOf(s), 'uploads', picture)] : [];
+      const opts = setup(s, a, { speed, level: g.open[a] ? 'standard' : level, images, readOnly: true }); // checking known points is lighter work
+      const r = add(s, { role: 'agent', agent: a, kind: 'review', group, task: show, status: 'running', cwd: opts.cwd, speed, model: opts.model.name });
+      return run(s, r, a, L.buildPacket({ agent: a, task: L.goalReviewTask(g, L.report(checks), picture, g.open[a]), brief: '', history: [], files: images, transcriptPath: path.join(dirOf(s), 'transcript.md'), work: L.goalWork(opts.cwd, a) }), opts);
+    }));
+    if (halted()) return;
+    const result = (v) => reviews.filter((r) => (r.status === 'done' ? L.verdict(r.text) : '') === v);
+    set({ passed: [...g.passed, ...result('done').map((r) => r.agent)], open: Object.fromEntries(result('fix').map((r) => [r.agent, r.text])) });
+    if (result('fix').length) { set({ feedback: result('fix').map((r) => `${L.AGENTS[r.agent]}'s review:\n${r.text}`).join('\n\n') }); continue; }
+    const missing = result('').map((r) => r.agent);
+    return set({ state: 'done', step: [g.passed.length ? `It runs, passes its checks, and ${names(g.passed)} found nothing left to fix.` : 'It runs and passes its checks.', missing.length && `${names(missing)} couldn't give a verdict, so try it yourself too.`].filter(Boolean).join(' ') });
+  }
+  set({ state: 'stuck', step: `Not finished after ${g.round} rounds. The last problems are below.` });
+}
+
+// Install, check, start, open the page. Fills `checks` (shown live on the card), stops at the first failure, returns the screenshot's name.
+async function verify(s, g, c, checks) {
+  const step = async (name, job) => {
+    if (s.rt.stopped) return false;
+    emit(s, 'activity', { id: c.id, text: name });
+    const r = await job().catch((e) => ({ ok: false, out: e.message }));
+    checks.push({ name, ok: r.ok, out: L.clip(r.out.trim().slice(-6000), 6000) });
+    update(s, c, { checks });
+    return r.ok;
+  };
+  if (g.setup && (!g.ready || c.changes?.some((x) => MANIFEST.test(x.file)))) {
+    if (!(await step(g.setup, () => exec(s, g.setup, 10)))) return '';
+    g.ready = true;
+  }
+  if (g.check && !(await step(g.check, () => exec(s, g.check, 5)))) return '';
+  if (!g.run || !(await step(g.run, () => boot(s, g.run)))) return '';
+  if (!s.rt.run.url) return '';
+  let picture = '';
+  await step(`Open ${s.rt.run.url}`, async () => {
+    const r = await look(s, s.rt.run.url);
+    picture = r.picture;
+    return r;
+  });
+  if (picture) update(s, c, { files: [picture] });
+  return picture;
+}
+
+// One command that ends, with its output. Same trust as the Run panel: you approved exactly this line.
+function exec(s, cmd, minutes) {
+  return new Promise((resolve) => {
+    const p = spawn(cmd, { cwd: s.workspace, env: { ...ENV, CI: '1' }, shell: true, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); // CI: test runners finish instead of watching
+    let out = '';
+    s.rt.procs.add(p);
+    running.add(p);
+    const timer = setTimeout(() => stop(p, `It was still running after ${minutes} minutes, so Trio stopped it.`), minutes * 60e3);
+    for (const x of [p.stdout, p.stderr]) x.setEncoding('utf8').on('data', (d) => (out = (out + d.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')).slice(-20000)));
+    p.on('error', (e) => (out += e.message));
+    p.on('close', (code) => {
+      clearTimeout(timer);
+      s.rt.procs.delete(p);
+      running.delete(p);
+      resolve({ ok: code === 0 && !p.why, out: [out.trim(), p.why || (code ? `(exit code ${code})` : '')].filter(Boolean).join('\n') });
+    });
+  });
+}
+
+// Start the app in the Run panel and wait until it answers.
+async function boot(s, cmd) {
+  const old = s.rt.run;
+  stopRun(s);
+  for (let i = 0; old?.running && i < 50; i++) await wait(100); // its port must be free before the new one starts
+  startRun(s, cmd);
+  const r = s.rt.run, tail = () => r.lines.slice(-40).join('\n');
+  for (let i = 0; i < 120 && r.running && !s.rt.stopped; i++) {
+    if (r.url) try {
+      const a = await fetch(r.url, { signal: AbortSignal.timeout(5000) });
+      if (a.ok) return { ok: true, out: '' };
+      if (i > 20) return { ok: false, out: `${r.url} answers with error ${a.status}.\n${tail()}` };
+    } catch { /* not up yet */ }
+    await wait(500);
+  }
+  if (r.running && !r.url) return { ok: true, out: `It keeps running, but printed no http://localhost address, so Trio couldn't open it.\n${tail()}` };
+  return { ok: false, out: `${r.running ? `${r.url} never answered.` : 'It stopped right after starting.'}\n${tail()}` };
+}
+
+// Open the page in a hidden Edge: a screenshot, plus any errors the page printed.
+async function look(s, url) {
+  const edge = EDGE.find((f) => fs.existsSync(f));
+  if (!edge) return { ok: true, out: 'It answers. No screenshot: Microsoft Edge was not found.', picture: '' };
+  const name = `${newId()}-app.png`, file = path.join(dirOf(s), 'uploads', name), profile = fs.mkdtempSync(path.join(os.tmpdir(), 'trio-look-'));
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const err = await new Promise((resolve) => {
+    const p = spawn(edge, ['--headless=new', '--disable-gpu', '--no-first-run', `--user-data-dir=${profile}`, '--window-size=1280,900', '--hide-scrollbars', '--virtual-time-budget=8000', '--enable-logging=stderr', `--screenshot=${file}`, url], { windowsHide: true });
+    let log = '';
+    s.rt.procs.add(p);
+    running.add(p);
+    const timer = setTimeout(() => stop(p, 'Took too long.'), 45e3);
+    p.stderr.on('data', (d) => (log = (log + d).slice(-200e3)));
+    p.on('error', (e) => (log += e.message));
+    p.on('close', () => { clearTimeout(timer); s.rt.procs.delete(p); running.delete(p); resolve(log); });
+  });
+  fs.rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }, () => {}); // Edge lets go of it a moment later
+  const errors = L.pageErrors(err), picture = fs.existsSync(file) ? name : '';
+  return { ok: !errors.length, picture, out: errors.length ? `The page printed errors:\n${errors.join('\n')}` : picture ? '' : 'It answers, but no screenshot could be taken.' };
 }
 
 // Approved commands stay allowed for the rest of this chat; then the agent's own session resumes with them.
@@ -454,12 +765,13 @@ async function approveJob(s, m) {
   update(s, m, { approved: true });
   for (const a of m.approvals) if (a.command && !s.allowed.includes(a.command)) s.allowed.push(a.command);
   save(s);
+  if (m.goal) return goalLoop(s, m);
   const runs = m.approvals.filter((a) => a.tool === 'run');
   if (runs.length) startRun(s, runs.at(-1).command);
   const rest = m.approvals.filter((a) => a.tool !== 'run');
   if (!rest.length || !m.cliSession || m.agent === 'gpt') return;
-  const opts = setup(s, m.agent, { resume: m.cliSession, edits: L.approvesEdits(rest), rules: L.approvalRules(rest.filter((a) => !a.command)), speed: m.speed });
-  const c = add(s, { role: 'agent', agent: m.agent, kind: 'continue', group: newId(), status: 'running', cwd: opts.cwd, speed: m.speed });
+  const opts = setup(s, m.agent, { resume: m.cliSession, edits: L.approvesEdits(rest), rules: L.approvalRules(rest.filter((a) => !a.command)), speed: m.speed, level: m.level });
+  const c = add(s, { role: 'agent', agent: m.agent, kind: 'continue', group: newId(), status: 'running', cwd: opts.cwd, speed: m.speed, level: m.level, model: opts.model.name });
   const prompt = `The user approved these actions:\n${rest.map((a) => '- ' + a.what).join('\n')}\nPermissions have changed since your last attempt, so retry them now and finish the task.`;
   await work(s, c, m.agent, prompt, opts);
 }
@@ -516,7 +828,7 @@ function page(res) {
     'content-type': 'text/html; charset=utf-8',
     'cache-control': 'no-store',
     // Only this page's own script runs, even if an agent's answer smuggled in markup.
-    'content-security-policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+    'content-security-policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; media-src 'self'; frame-src http://localhost:* http://127.0.0.1:*; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
     'referrer-policy': 'no-referrer',
     'x-content-type-options': 'nosniff',
   });
@@ -568,6 +880,27 @@ async function handle(req, res) {
   if (token.length !== TOKEN.length || !crypto.timingSafeEqual(token, Buffer.from(TOKEN))) return reply(res, 403, { error: 'Reload the page.' });
 
   const [, api, kind, id, action, file] = url.pathname.split('/');
+  if (api === 'api' && kind === 'agents') {
+    if (req.method === 'GET' && !id) return reply(res, 200, await agentStatus());
+    if (req.method === 'GET' && id === 'limits') {
+      await refreshLimits(60e3);
+      const today = new Date().setHours(0, 0, 0, 0), used = {};
+      for (const s of sessions.values()) for (const m of s.messages) if (m.usage && m.at >= today) used[m.agent] = (used[m.agent] || 0) + m.usage.input + m.usage.output;
+      return reply(res, 200, { limits, used });
+    }
+    if (req.method === 'POST' && isAgent(id) && ['login', 'install'].includes(action)) return openConsole(id, action), reply(res, 200, { ok: true });
+    return reply(res, 404, { error: 'Not found.' });
+  }
+  if (api === 'api' && kind === 'models' && !id) {
+    if (req.method === 'POST') {
+      const b = Object(JSON.parse((await readBody(req, 1e4)).toString() || '{}'));
+      if (!isAgent(b.agent) || (b.model && !MODELS[b.agent].some((m) => m.id === b.model))) throw httpError(400, 'Unknown model.');
+      if (b.model) choices[b.agent] = b.model; else delete choices[b.agent];
+      fs.writeFileSync(CHOICES, JSON.stringify(choices));
+    }
+    return reply(res, 200, Object.keys(L.AGENTS).map((a) => ({ agent: a, name: L.AGENTS[a], choice: MODELS[a].some((m) => m.id === choices[a]) ? choices[a] : '',
+      auto: [...new Set(L.LEVELS.map((l) => L.modelFor(MODELS[a], l).name))], models: MODELS[a].map((m) => ({ id: m.id, name: m.name, tier: m.tier })) })));
+  }
   if (api !== 'api' || kind !== 'sessions') return reply(res, 404, { error: 'Not found.' });
   if (!id && req.method === 'GET') return reply(res, 200, chatList(url.searchParams.get('q')));
   if (!id && req.method === 'POST') return reply(res, 200, { id: create().id });
@@ -634,14 +967,23 @@ async function handle(req, res) {
     const files = Array.isArray(b.files) ? b.files.map(String) : [];
     if (!text) throw httpError(400, 'Type a message first.');
     for (const f of files) if (!UPLOAD.test(f) || !fs.existsSync(path.join(dirOf(s), 'uploads', f))) throw httpError(400, `Unknown file: ${f}`);
-    const mode = ['all', 'split'].includes(b.mode) ? b.mode : 'one';
-    turn(s, () => sendJob(s, { text, files, mode, agent: isAgent(b.agent) ? b.agent : 'claude', speed: SPEEDS.includes(b.speed) ? b.speed : 'fast' }));
+    const mode = ['all', 'split', 'goal'].includes(b.mode) ? b.mode : 'one';
+    turn(s, () => sendJob(s, { text, files, mode, agent: isAgent(b.agent) ? b.agent : 'claude', speed: SPEEDS.includes(b.speed) ? b.speed : 'auto' }));
     return reply(res, 200, { ok: true });
   }
   if (action === 'review') {
     const target = s.messages.find((m) => m.id === b.messageId && m.role === 'agent' && m.status === 'done');
     if (!target || !isAgent(b.agent)) throw httpError(400, 'Nothing to check.');
-    turn(s, () => ask(s, b.agent, L.reviewTask(target), { group: newId(), kind: 'review', show: `${L.AGENTS[target.agent]}'s answer`, skip: target.id, speed: SPEEDS.includes(b.speed) ? b.speed : 'fast' }));
+    turn(s, () => ask(s, b.agent, L.reviewTask(target), { group: newId(), kind: 'review', show: `${L.AGENTS[target.agent]}'s answer`, skip: target.id, speed: SPEEDS.includes(b.speed) ? b.speed : 'auto' }));
+    return reply(res, 200, { ok: true });
+  }
+  if (action === 'retry') { // the same question again, to the same agent or another one
+    const m = s.messages.find((x) => x.id === b.messageId && x.role === 'agent' && x.status !== 'running' && ['answer', 'goal'].includes(x.kind));
+    const q = m && s.messages.find((x) => x.role === 'user' && x.group === m.group), files = q?.files || [];
+    if (!q || !isAgent(b.agent)) throw httpError(400, 'Nothing to try again.');
+    const speed = SPEEDS.includes(b.speed) ? b.speed : 'auto', group = q.group;
+    turn(s, () => m.kind === 'goal' ? goal(s, q.text, group, files, speed)
+      : ask(s, b.agent, m.task || L.parseMentions(q.text)?.find((p) => p.agent === m.agent)?.task || q.text, { group, files, speed, skip: m.id, show: m.task }));
     return reply(res, 200, { ok: true });
   }
   if (action === 'run') {
@@ -652,6 +994,12 @@ async function handle(req, res) {
   }
   if (action === 'runstop') {
     stopRun(s);
+    return reply(res, 200, { ok: true });
+  }
+  if (action === 'goal') { // keep going after Stop, a restart, or running out of rounds
+    const m = s.messages.find((x) => x.id === b.messageId && ['stuck', 'stopped'].includes(x.goal?.state));
+    if (!m) throw httpError(400, 'This goal is not waiting to continue.');
+    turn(s, () => goalLoop(s, m));
     return reply(res, 200, { ok: true });
   }
   if (action === 'approve') {
@@ -672,3 +1020,4 @@ const server = http.createServer((req, res) =>
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { for (const p of running) stop(p, 'Stopped.'); process.exit(0); });
 load();
 server.listen(PORT, '127.0.0.1', () => { console.log(`Trio is running. Open http://127.0.0.1:${PORT}`); watch(0); });
+setTimeout(() => refreshModels().then(() => refreshLimits()), 3000).unref(); // after the window is up, so it opens fast
