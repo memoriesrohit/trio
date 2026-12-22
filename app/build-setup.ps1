@@ -11,6 +11,7 @@ try {
   Build -Out "$files\app\Trio.exe"
   Build -Source Setup.cs -Out "$files\app\Uninstall.exe"
   Copy-Item "$PSScriptRoot\*.dll", "$PSScriptRoot\*-LICENSE.txt" "$files\app"
+  Copy-Item "$root\LICENSE" "$files\app\LICENSE.txt"
   Copy-Item "$root\server.js", "$root\lib.js", "$root\package.json", "$root\trio.ico" $files
   Copy-Item "$root\public\index.html" "$files\public"
   Copy-Item (Get-Command node.exe).Source $files

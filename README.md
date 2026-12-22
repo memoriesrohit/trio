@@ -76,6 +76,10 @@ npm test                     # every mode, with stand-in agents: no account or t
 | `app/Trio.cs`, `app/Setup.cs` | The window, the installer and the uninstaller |
 | `fake-agents.js` | Plays all three agents in the tests |
 
-`TrioSetup.exe` also contains Node.js and Microsoft Edge WebView2, and the interface uses [Lucide](https://lucide.dev) icons. Their licences are in `app`.
-
 Trio listens only on this PC, and its page and every request need a key that changes at each start. Don't expose the port to a network: whoever reaches it can run commands on your PC.
+
+## Licence
+
+Trio's own code is under the [MIT licence](LICENSE): use it, change it and share it, as long as the copyright notice stays with it.
+
+It comes with other people's work under their own licences, which are in the `app` folder: Microsoft Edge WebView2, [Lucide](https://lucide.dev) icons and, inside `TrioSetup.exe`, Node.js.
