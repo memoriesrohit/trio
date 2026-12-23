@@ -133,6 +133,50 @@ test('goal: builds, fixes what the check and the review find, and stops when it 
   assert.deepEqual([...new Set(builds.map((m) => m.model))], ['Sonnet 5.6']);
 });
 
+test('goal: a review the builder does not follow comes to you, not around again', async (t) => {
+  const { api, chat, idle } = await start(t);
+  let s = await chat('Build a stubborn site', { mode: 'goal' });
+  await api(`sessions/${s.id}/approve`, { messageId: last(s).id });
+  s = await idle(s.id);
+  const g = s.messages.find((m) => m.goal).goal;
+  assert.deepEqual([g.state, g.round, g.step], ['stuck', 3, 'It runs and passes its checks. GPT still has a point, but Claude saw nothing to change. Read both and decide.']);
+  assert.match(g.feedback, /GPT's review:\n1\. site\.js: no title/);
+  assert.deepEqual(s.messages.filter((m) => m.kind === 'review').map((m) => `${m.agent} ${m.task}`), ['gpt round 2', 'gemini round 2']);
+});
+
+const NO_CLAUDE = 'fail claude: Not logged in · Please run /login';
+const cards = (s) => s.messages.slice(1).map((m) => `${m.agent} ${m.kind} ${m.status}`);
+
+test('lead: without Claude, GPT leads Split, and a part that fails is done by the leader', async (t) => {
+  const { api, chat, idle } = await start(t);
+  let s = await chat(`Plan my trip\n${NO_CLAUDE}`, { mode: 'split' });
+  assert.deepEqual(cards(s), ['gpt plan done', 'gpt subtask done', 'gemini subtask done', 'gpt merge done']);
+  assert.equal(s.messages[1].task, "Claude isn't signed in, so GPT leads");
+
+  s = await chat('Plan my trip\nfail gemini: quota used up', { mode: 'split' });
+  assert.deepEqual(cards(s), ['claude plan done', 'gpt subtask done', 'gemini subtask error', 'claude subtask done', 'claude merge done']);
+
+  s = await chat('Plan my trip, needs model luna please', { mode: 'split' }); // a free ChatGPT account may only have the smallest model
+  assert.match(s.messages[1].model, /luna/i);
+  assert.deepEqual([s.messages[1].agent, last(s).kind, last(s).status], ['gpt', 'merge', 'done']);
+
+  s = await chat(`Plan my trip\n${NO_CLAUDE}\nfail gpt: You've hit your usage limit.\nfail gemini: quota used up`, { mode: 'split' });
+  assert.deepEqual([cards(s), last(s).problem], [['gpt plan error'], 'limit'], 'one card, and it is about the agent you use');
+  assert.match(last(s).error, /^Claude: Not logged in.*\nGPT: You've hit.*\nGemini: quota/);
+  await api(`sessions/${s.id}/retry`, { messageId: last(s).id, agent: 'gpt' });
+  assert.deepEqual(cards(await idle(s.id)), ['gpt plan error', 'gpt plan error'], 'Try again splits again');
+});
+
+test('lead: without Claude, GPT builds the goal and Gemini reviews it', async (t) => {
+  const { api, chat, idle } = await start(t);
+  let s = await chat(`Build a tiny site\n${NO_CLAUDE}`, { mode: 'goal' });
+  assert.deepEqual([last(s).agent, last(s).task, last(s).goal?.state], ['gpt', "Claude isn't signed in, so GPT leads", 'waiting']);
+  await api(`sessions/${s.id}/approve`, { messageId: last(s).id });
+  s = await idle(s.id);
+  assert.match(s.messages.find((m) => m.goal).goal.step, /^It runs, passes its checks, and Gemini found nothing left to fix\.$/);
+  assert.deepEqual(cards(s).slice(1), ['gpt build done', 'gpt build done', 'gemini review done'], 'Claude is not asked for a review it cannot give');
+});
+
 test('update notice: a newer release is offered, and GitHub is not asked on every visit', async (t) => {
   let asked = 0;
   const github = http.createServer((q, r) => { asked++; r.end('{"tag_name":"v99.0.0"}'); });

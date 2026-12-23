@@ -4,7 +4,7 @@ Claude, GPT and Gemini in one Windows app. Ask one of them or all three, let the
 
 Each agent runs on your own account and your own plan, through its maker's official program.
 
-**[Download TrioSetup.exe](https://github.com/memoriesrohit/trio/releases/latest/download/TrioSetup.exe)** (64-bit Windows 11)
+**[See it work and try what it built](https://memoriesrohit.github.io/trio/)**, or **[download TrioSetup.exe](https://github.com/memoriesrohit/trio/releases/latest/download/TrioSetup.exe)** (64-bit Windows 11)
 
 ![Trio after reaching a goal: the finished habit tracker runs beside the chat](docs/trio.png)
 
@@ -18,9 +18,11 @@ What each agent needs:
 
 | Agent | Account |
 |---|---|
-| Claude | A Claude plan that includes Claude Code, such as Pro |
-| GPT | A ChatGPT plan that includes Codex, such as Plus |
-| Gemini | A Google account that can use Antigravity |
+| Claude | A paid plan that includes Claude Code, such as Pro. The free plan doesn't |
+| GPT | Any ChatGPT plan. Free works too, with a smaller limit |
+| Gemini | A personal Google account. Free works too, with a weekly limit |
+
+Without Claude everything still works: GPT leads **Split** and **Goal** instead, or Gemini if GPT can't. A goal uses a lot, so a free limit may run out before it's done. **Keep going** carries on when the limit is back.
 
 Made for 64-bit Windows 11. Windows 10 should work too, but that has not been tried yet.
 
@@ -30,8 +32,8 @@ Choose who answers, next to the message box:
 
 - **One:** the agent you pick. Or write `@gemini` or `@gpt` in your message.
 - **All 3:** three answers side by side.
-- **Split:** Claude divides the work, the team does the parts, Claude combines them.
-- **Goal:** say what you want built. You approve the commands once. Then Claude builds, Trio runs and tests the app, and GPT and Gemini review it, until it works.
+- **Split:** one agent divides the work, the team does the parts, and the first one combines them.
+- **Goal:** say what you want built. You approve the commands once. Then one agent builds, Trio runs and tests the app, and the others review it, until it works.
 
 Good to know:
 
@@ -47,8 +49,8 @@ Trio is an independent project. It isn't made, supported or endorsed by Anthropi
 ## Your files and privacy
 
 - Chats are stored only on your PC, in `%LOCALAPPDATA%\Programs\Trio\data`. What you write goes to the agents you ask, and nowhere else.
-- In a project folder, Claude and Gemini change files without asking. A command needs your OK the first time; after that, the same command runs without asking in that chat.
-- Claude's changes stay inside the project folder. Gemini's program has no such fence, so keep a backup of anything important.
+- In a project folder, Claude and Gemini change files without asking, and so does GPT when it builds a goal. A command needs your OK the first time; after that, the same command runs without asking in that chat.
+- Claude's and GPT's changes stay inside the project folder. Gemini's program has no such fence, so keep a backup of anything important.
 - Voice typing uses Windows' own, which sends the sound to Microsoft.
 - Trio asks GitHub for its newest version number when it opens, and at most every 6 hours after that. Nothing from your chats or accounts goes with it.
 
@@ -83,4 +85,4 @@ Trio listens only on this PC, and its page and every request need a key that cha
 
 Trio's own code is under the [MIT licence](LICENSE): use it, change it and share it, as long as the copyright notice stays with it.
 
-It comes with other people's work under their own licences, which are in the `app` folder: Microsoft Edge WebView2, [Lucide](https://lucide.dev) icons and, inside `TrioSetup.exe`, Node.js.
+It comes with other people's work under their own licences, which are in the `app` folder: Microsoft Edge WebView2, [Lucide](https://lucide.dev) icons and, inside `TrioSetup.exe`, Node.js. The web page in `docs` uses the Geist font, under the [SIL Open Font License](docs/geist-LICENSE.txt).

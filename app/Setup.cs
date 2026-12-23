@@ -3,6 +3,7 @@
 using System;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -14,7 +15,6 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Trio Setup")]
-[assembly: AssemblyProduct("Trio")]
 
 class Setup : Form {
   const string Key = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Trio"; // the list in Windows Settings > Apps
@@ -40,6 +40,8 @@ class Setup : Form {
   static Rectangle At(int x, int y, int w, int h) { return new Rectangle((int)(x * K), (int)(y * K), (int)(w * K), (int)(h * K)); }
   static readonly Color Ink = Color.FromArgb(27, 30, 36), Soft = Color.FromArgb(90, 94, 102);
 
+  static readonly Font Plain = new Font("Segoe UI", 10);
+  readonly Label by = new Label { Bounds = At(22, 184, 280, 24), Font = Plain, ForeColor = Soft, Text = "By Rohit Biradar. Free and open source." };
   readonly Button go = new Button { Bounds = At(320, 176, 116, 36), Font = new Font("Segoe UI", 10), FlatStyle = FlatStyle.Flat, BackColor = Ink, ForeColor = Color.White };
   readonly ProgressBar bar = new ProgressBar { Bounds = At(24, 191, 272, 6), Style = ProgressBarStyle.Marquee, Visible = false };
 
@@ -53,16 +55,19 @@ class Setup : Form {
     FormBorderStyle = FormBorderStyle.FixedDialog;
     MaximizeBox = MinimizeBox = false;
     StartPosition = FormStartPosition.CenterScreen;
-    Controls.Add(new Label { Bounds = At(20, 22, 420, 36), Font = new Font("Segoe UI Semibold", 15), ForeColor = Ink, Text = (update ? "Update Trio to " : "Install Trio ") + Version() });
-    Controls.Add(new Label { Bounds = At(22, 64, 416, 104), Font = new Font("Segoe UI", 10), ForeColor = Soft, Text = update
-      ? "Your chats and settings stay as they are.\n\nIf Trio is open, it closes for a moment, and an answer that is still being written stops."
-      : "Claude, GPT and Gemini in one chat.\n\nTrio is installed for you only and needs no admin rights. Your chats stay on this PC." });
+    Paint += (s, e) => { e.Graphics.SmoothingMode = SmoothingMode.AntiAlias; Dot(e.Graphics, 255, 0xE8693F, 17, 6); Dot(e.Graphics, 230, 0x12A37C, 5, 27); Dot(e.Graphics, 230, 0x4A7CF0, 29, 27); };
+    Controls.Add(new Label { Bounds = At(80, 20, 360, 30), Font = new Font("Segoe UI Semibold", 15), ForeColor = Ink, Text = (update ? "Update Trio to " : "Install Trio ") + Version() });
+    Controls.Add(new Label { Bounds = At(82, 50, 360, 24), Font = Plain, ForeColor = Soft, Text = "Claude, GPT and Gemini in one chat" });
+    Controls.Add(new Label { Bounds = At(22, 92, 416, 72), Font = Plain, ForeColor = Soft, Text = update
+      ? "Your chats and settings stay as they are. If Trio is open, it closes for a moment, and an answer that is still being written stops."
+      : "Trio is installed for you only and needs no admin rights. Your chats stay on this PC." });
+    Controls.Add(by);
     go.FlatAppearance.BorderSize = 0;
     go.Text = update ? "Update" : "Install";
     go.Click += async delegate {
       go.Enabled = false;
       go.Text = "One moment…";
-      bar.Visible = true;
+      bar.Visible = !(by.Visible = false);
       try {
         await Task.Run(() => Unpack(Home));
         Register(update);
@@ -72,12 +77,17 @@ class Setup : Form {
         MessageBox.Show(this, "Trio couldn't be installed.\n\n" + e.Message, "Trio Setup", MessageBoxButtons.OK, MessageBoxIcon.Error);
         go.Enabled = true;
         go.Text = "Try again";
-        bar.Visible = false;
+        bar.Visible = !(by.Visible = true);
       }
     };
     Controls.Add(go);
     Controls.Add(bar);
     AcceptButton = go;
+  }
+
+  // One circle of Trio's symbol, 64 units wide as in trio.ico
+  static void Dot(Graphics g, int alpha, int rgb, float x, float y) {
+    using (var b = new SolidBrush(Color.FromArgb(alpha, Color.FromArgb(rgb)))) g.FillEllipse(b, (22 + x * .75f) * K, (20 + y * .75f) * K, 22.5f * K, 22.5f * K);
   }
 
   static string Version() {

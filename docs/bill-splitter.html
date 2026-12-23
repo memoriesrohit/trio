@@ -1,0 +1,616 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Bill Splitter</title>
+<style>
+  :root {
+    --bg: #f5f5f4; --card: #fff; --text: #1c1917; --muted: #66605b;
+    --line: #e4e2df; --field: #8f8984; --accent: #0f6b5c; --accent-soft: #e8f2f0;
+    --danger: #a32d20;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  .wrap { max-width: 960px; margin: 0 auto; padding: 16px; }
+  header h1 { margin: 8px 0 0; font-size: 1.5rem; line-height: 1.2; }
+  header p { margin: 4px 0 16px; color: var(--muted); }
+  .grid { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); align-items: start; }
+  .col { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+  @media (min-width: 760px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  h2 { margin: 0 0 12px; font-size: 1.1rem; }
+  h3 { margin: 20px 0 4px; font-size: .95rem; }
+  label, legend { display: block; font-weight: 600; font-size: .9rem; margin-bottom: 4px; }
+  input[type=text], select, textarea {
+    width: 100%; min-height: 44px; padding: 8px 12px; font: inherit; color: inherit;
+    background: #fff; border: 1px solid var(--field); border-radius: 8px;
+  }
+  textarea { resize: vertical; font-size: .9rem; }
+  .field { margin-bottom: 12px; }
+  .row { display: flex; gap: 8px; }
+  .row input { flex: 1; min-width: 0; }
+  fieldset { border: 0; margin: 0 0 12px; padding: 0; min-width: 0; }
+  .checks { display: flex; flex-wrap: wrap; gap: 8px; }
+  .check {
+    display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 0; padding: 8px 12px;
+    border: 1px solid var(--line); border-radius: 8px; font-weight: 400; max-width: 100%;
+  }
+  .check input { width: 18px; height: 18px; margin: 0; flex: none; accent-color: var(--accent); }
+  button {
+    min-height: 44px; padding: 8px 16px; font: inherit; font-weight: 600; cursor: pointer;
+    color: var(--text); background: #fff; border: 1px solid var(--field); border-radius: 8px;
+  }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { color: var(--danger); }
+  button.quiet { border-color: var(--line); font-weight: 400; font-size: .9rem; }
+  button:disabled { opacity: .45; cursor: default; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { border-top: 1px solid var(--line); padding: 12px 0; }
+  li:first-child { border-top: 0; }
+  .split { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .split > :first-child { min-width: 0; overflow-wrap: anywhere; }
+  .amount { font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .sub { color: var(--muted); font-size: .9rem; overflow-wrap: anywhere; }
+  .actions { display: flex; gap: 8px; margin-top: 8px; }
+  .total { background: var(--accent-soft); border-radius: 8px; padding: 12px; margin-bottom: 4px; }
+  .pay { overflow-wrap: anywhere; font-weight: 600; }
+  .empty { color: var(--muted); margin: 0; }
+  .error { color: var(--danger); margin: 8px 0 0; font-size: .9rem; }
+  .warn { border: 1px solid var(--danger); color: var(--danger); background: #fff; border-radius: 8px; padding: 12px; }
+  .status { margin: 8px 0 0; color: var(--accent); font-size: .9rem; }
+  .full { width: 100%; }
+  footer { margin: 16px 0; text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Bill Splitter</h1>
+    <p>Add friends, note who paid, see who owes whom. Saved in this browser.</p>
+  </header>
+  <!-- Stays visible wherever scripts do not run, such as the iPhone Files preview. -->
+  <div id="noJs" class="warn">
+    <strong>This is only a preview, so the buttons will not work.</strong><br>
+    On iPhone: install the Documents app by Readdle, then in Files touch and hold this file and choose Share (or Open With) → Documents.
+    Before relying on it, add a name, close Documents fully, reopen the file there and check the name is still listed.<br>
+    On other devices: open the file in a web browser such as Chrome.
+  </div>
+  <p id="storageWarning" class="warn" role="alert" hidden></p>
+
+  <main class="grid">
+    <div class="col">
+      <section aria-labelledby="friendsTitle">
+        <h2 id="friendsTitle">Friends</h2>
+        <form id="friendForm" novalidate>
+          <label for="friendName">Name</label>
+          <div class="row">
+            <input id="friendName" type="text" maxlength="30" autocomplete="off" placeholder="e.g. Asha">
+            <button type="submit" class="primary">Add</button>
+          </div>
+          <p id="friendError" class="error" role="alert" hidden></p>
+        </form>
+        <p id="friendsEmpty" class="empty">No friends yet. Add at least two to start splitting.</p>
+        <ul id="friendList"></ul>
+      </section>
+
+      <section aria-labelledby="formTitle">
+        <h2 id="formTitle">Add an expense</h2>
+        <p id="needFriends" class="empty">Add a friend first, then you can record expenses.</p>
+        <form id="expenseForm" novalidate hidden>
+          <div class="field">
+            <label for="what">What was it for?</label>
+            <input id="what" type="text" maxlength="60" autocomplete="off" placeholder="e.g. Dinner">
+          </div>
+          <div class="field">
+            <label for="amount">Amount (₹)</label>
+            <input id="amount" type="text" inputmode="decimal" autocomplete="off" placeholder="0.00">
+          </div>
+          <div class="field">
+            <label for="payer">Who paid?</label>
+            <select id="payer"></select>
+          </div>
+          <fieldset>
+            <legend>Split equally between</legend>
+            <div id="sharers" class="checks"></div>
+          </fieldset>
+          <div class="row">
+            <button id="saveExpense" type="submit" class="primary full">Add expense</button>
+            <button id="cancelEdit" type="button" hidden>Cancel</button>
+          </div>
+          <p id="expenseError" class="error" role="alert" hidden></p>
+        </form>
+      </section>
+    </div>
+
+    <div class="col">
+      <section aria-labelledby="settleTitle">
+        <h2 id="settleTitle">Settle up</h2>
+        <p id="settleEmpty" class="empty">Nothing to settle yet. Add an expense to see who owes whom.</p>
+        <div id="settleBody" hidden>
+          <h3>Who owes whom</h3>
+          <ul id="transferList"></ul>
+          <h3>Balances</h3>
+          <ul id="balanceList"></ul>
+          <button id="copy" type="button" class="primary full">Copy summary</button>
+          <p id="copyStatus" class="status" role="status" hidden></p>
+          <textarea id="summaryText" rows="7" readonly hidden aria-label="Summary text"></textarea>
+        </div>
+      </section>
+
+      <section aria-labelledby="expensesTitle">
+        <h2 id="expensesTitle">Expenses</h2>
+        <div class="total split">
+          <span>Total spent</span>
+          <span id="total" class="amount">₹0</span>
+        </div>
+        <p id="expensesEmpty" class="empty">No expenses yet.</p>
+        <ul id="expenseList"></ul>
+      </section>
+    </div>
+  </main>
+
+  <footer>
+    <button id="clearAll" type="button" class="danger quiet">Clear all and start a new bill</button>
+  </footer>
+</div>
+
+<script id="core">
+// Bill logic. All money is held as whole paise, so sums are always exact.
+var Bill = (function () {
+  var KEY = 'billSplitter.v1';
+  var MAX_PAISE = 100000000000; // ₹100 crore per expense
+
+  function empty() { return { friends: [], expenses: [], nextId: 1 }; }
+  function clean(text) { return String(text == null ? '' : text).replace(/\s+/g, ' ').trim(); }
+
+  function parseAmount(text) {
+    var s = String(text == null ? '' : text).trim().replace(/^₹\s*/, '');
+    // Commas are thousands separators only in correct groups: 1,200 · 1,200,000 · 12,00,000.
+    if (/^([1-9]\d{0,2}(,\d{3})+|[1-9]\d?(,\d\d)*,\d{3})(\.\d{0,2})?$/.test(s)) {
+      s = s.replace(/,/g, '');
+    } else if (/^\d*,\d{1,2}$/.test(s)) {
+      s = s.replace(',', '.'); // decimal comma from some phone keyboards
+    }
+    if (!/^(\d+(\.\d{0,2})?|\.\d{1,2})$/.test(s)) {
+      throw new Error('Enter an amount like 250, 99.50 or 1,200 (up to 2 decimals).');
+    }
+    var parts = s.split('.');
+    var paise = Number(parts[0] || 0) * 100 + Number(((parts[1] || '') + '00').slice(0, 2));
+    if (paise <= 0) throw new Error('The amount must be more than ₹0.');
+    if (paise > MAX_PAISE) throw new Error('That amount is too large (limit ₹100 crore).');
+    return paise;
+  }
+
+  function format(paise) {
+    var abs = Math.abs(paise);
+    var rupees = String(Math.floor(abs / 100));
+    var p = abs % 100;
+    var last = rupees.slice(-3);
+    var rest = rupees.slice(0, -3);
+    if (rest) last = rest.replace(/\B(?=(\d\d)+(?!\d))/g, ',') + ',' + last;
+    return (paise < 0 ? '-' : '') + '₹' + last + (p ? '.' + (p < 10 ? '0' : '') + p : '');
+  }
+
+  function nameOf(state, id) {
+    var f = state.friends.find(function (x) { return x.id === id; });
+    return f ? f.name : '?';
+  }
+
+  function addFriend(state, rawName) {
+    var name = clean(rawName);
+    if (!name) throw new Error('Type a name first.');
+    if (name.length > 30) throw new Error('Keep the name to 30 characters or fewer.');
+    var same = state.friends.find(function (f) { return f.name.toLowerCase() === name.toLowerCase(); });
+    if (same) {
+      if (!same.removed) throw new Error(name + ' is already on the list.');
+      delete same.removed; // the same person coming back keeps their history
+      return same;
+    }
+    var friend = { id: state.nextId++, name: name };
+    state.friends.push(friend);
+    return friend;
+  }
+
+  function isUsed(state, id) {
+    return state.expenses.some(function (e) { return e.paidBy === id || e.sharers.indexOf(id) !== -1; });
+  }
+
+  // A removed friend is only remembered while some expense still mentions them.
+  function prune(state) {
+    state.friends = state.friends.filter(function (f) { return !f.removed || isUsed(state, f.id); });
+  }
+
+  // Takes a friend off new expenses. Past expenses and balances are untouched.
+  function removeFriend(state, id) {
+    state.friends.forEach(function (f) { if (f.id === id) f.removed = true; });
+    prune(state);
+  }
+
+  // Who can be picked: current friends, plus anyone already in the expense being edited.
+  function choices(state, expenseId) {
+    var old = state.expenses.find(function (e) { return e.id === expenseId; });
+    return state.friends.filter(function (f) {
+      return !f.removed || (!!old && (old.paidBy === f.id || old.sharers.indexOf(f.id) !== -1));
+    });
+  }
+
+  // Adds a new expense, or replaces the one with the given id.
+  function saveExpense(state, input, id) {
+    var known = choices(state, id).map(function (f) { return f.id; });
+    var what = clean(input.what);
+    if (!what) throw new Error('Say what the expense was for.');
+    if (what.length > 60) throw new Error('Keep the description to 60 characters or fewer.');
+    var paise = parseAmount(input.amount);
+    if (known.indexOf(input.paidBy) === -1) throw new Error('Choose who paid.');
+    var sharers = known.filter(function (k) { return input.sharers.indexOf(k) !== -1; });
+    if (!sharers.length) throw new Error('Pick at least one friend to share it.');
+
+    var expense = { id: id, what: what, paise: paise, paidBy: input.paidBy, sharers: sharers };
+    if (id == null) {
+      expense.id = state.nextId++;
+      state.expenses.push(expense);
+    } else {
+      var at = state.expenses.findIndex(function (e) { return e.id === id; });
+      if (at === -1) throw new Error('That expense no longer exists.');
+      state.expenses[at] = expense;
+      prune(state);
+    }
+    return expense;
+  }
+
+  function deleteExpense(state, id) {
+    state.expenses = state.expenses.filter(function (e) { return e.id !== id; });
+    prune(state);
+  }
+
+  // Each sharer's part in paise. Leftover paise go one each to some sharers;
+  // the starting person changes per expense so it is not always the same one.
+  function shares(expense) {
+    var n = expense.sharers.length;
+    var base = Math.floor(expense.paise / n);
+    var extra = expense.paise - base * n;
+    var out = {};
+    expense.sharers.forEach(function (id, i) {
+      out[id] = base + ((i - expense.id % n + n) % n < extra ? 1 : 0);
+    });
+    return out;
+  }
+
+  function total(state) {
+    return state.expenses.reduce(function (sum, e) { return sum + e.paise; }, 0);
+  }
+
+  // Positive balance: should receive. Negative: should pay.
+  function balances(state) {
+    var rows = state.friends.map(function (f) {
+      return { id: f.id, name: f.name, removed: !!f.removed, paid: 0, share: 0, net: 0 };
+    });
+    var byId = {};
+    rows.forEach(function (r) { byId[r.id] = r; });
+    state.expenses.forEach(function (e) {
+      byId[e.paidBy].paid += e.paise;
+      var part = shares(e);
+      e.sharers.forEach(function (id) { byId[id].share += part[id]; });
+    });
+    rows.forEach(function (r) { r.net = r.paid - r.share; });
+    return rows;
+  }
+
+  // Largest debtor pays largest creditor, repeated: at most (friends - 1) payments.
+  function transfers(state) {
+    var rows = balances(state);
+    var owe = rows.filter(function (r) { return r.net < 0; }).map(function (r) { return { id: r.id, left: -r.net }; });
+    var get = rows.filter(function (r) { return r.net > 0; }).map(function (r) { return { id: r.id, left: r.net }; });
+    var bigFirst = function (a, b) { return b.left - a.left || a.id - b.id; };
+    var out = [];
+    while (owe.length && get.length) {
+      owe.sort(bigFirst);
+      get.sort(bigFirst);
+      var paise = Math.min(owe[0].left, get[0].left);
+      out.push({ from: nameOf(state, owe[0].id), to: nameOf(state, get[0].id), paise: paise });
+      owe[0].left -= paise;
+      get[0].left -= paise;
+      if (!owe[0].left) owe.shift();
+      if (!get[0].left) get.shift();
+    }
+    return out;
+  }
+
+  function transferLine(t) { return t.from + ' pays ' + t.to + ' ' + format(t.paise); }
+
+  function summary(state) {
+    var lines = ['Bill summary', 'Total spent: ' + format(total(state)), ''];
+    var list = transfers(state);
+    if (list.length) list.forEach(function (t) { lines.push(transferLine(t)); });
+    else lines.push('Everyone is settled up. Nothing to pay.');
+    return lines.join('\n');
+  }
+
+  function isValid(s) {
+    if (!s || !Array.isArray(s.friends) || !Array.isArray(s.expenses) || !Number.isInteger(s.nextId)) return false;
+    var ids = [];
+    var friendsOk = s.friends.every(function (f) {
+      if (!f || !Number.isInteger(f.id) || typeof f.name !== 'string' || ids.indexOf(f.id) !== -1) return false;
+      ids.push(f.id);
+      return true;
+    });
+    return friendsOk && s.expenses.every(function (e) {
+      return !!e && Number.isInteger(e.id) && typeof e.what === 'string' &&
+        Number.isInteger(e.paise) && e.paise > 0 && e.paise <= MAX_PAISE &&
+        ids.indexOf(e.paidBy) !== -1 && Array.isArray(e.sharers) && e.sharers.length > 0 &&
+        e.sharers.every(function (id, i) { return ids.indexOf(id) !== -1 && e.sharers.indexOf(id) === i; });
+    });
+  }
+
+  // Returns { state, problem }. Unreadable data is set aside, not thrown away.
+  function load(storage) {
+    var raw;
+    try { raw = storage.getItem(KEY); }
+    catch (err) { return { state: empty(), problem: 'This browser is blocking storage, so your bill will be lost when you close the page.' }; }
+    if (raw == null) return { state: empty(), problem: '' };
+    try {
+      var data = JSON.parse(raw);
+      if (isValid(data)) return { state: data, problem: '' };
+    } catch (err) { /* handled below */ }
+    try { storage.setItem(KEY + '.damaged', raw); } catch (err) { /* nothing more to do */ }
+    return { state: empty(), problem: 'The saved bill could not be read, so a new one was started.' };
+  }
+
+  function save(storage, state) {
+    try { storage.setItem(KEY, JSON.stringify(state)); return true; }
+    catch (err) { return false; }
+  }
+
+  return {
+    KEY: KEY, empty: empty, parseAmount: parseAmount, format: format, addFriend: addFriend,
+    removeFriend: removeFriend, choices: choices, saveExpense: saveExpense, deleteExpense: deleteExpense,
+    shares: shares, total: total, balances: balances, transfers: transfers,
+    transferLine: transferLine, summary: summary, load: load, save: save
+  };
+})();
+</script>
+
+<script id="ui">
+(function () {
+  function $(id) { return document.getElementById(id); }
+
+  function el(tag, props, children) {
+    var node = document.createElement(tag);
+    Object.assign(node, props || {});
+    if (children) node.append.apply(node, children);
+    return node;
+  }
+
+  function show(node, message) {
+    node.textContent = message || '';
+    node.hidden = !message;
+  }
+
+  var storage;
+  try { storage = window.localStorage; } catch (err) { storage = null; }
+  if (!storage) storage = { getItem: function () { throw new Error(); }, setItem: function () { throw new Error(); } };
+
+  var loaded = Bill.load(storage);
+  var state = loaded.state;
+  var editing = null;           // id of the expense being edited
+  var selected = everyone();
+
+  function everyone() {
+    return new Set(Bill.choices(state, null).map(function (f) { return f.id; }));
+  }
+
+  $('noJs').hidden = true;
+  show($('storageWarning'), loaded.problem);
+
+  function persist() {
+    var ok = Bill.save(storage, state);
+    show($('storageWarning'), ok ? '' : 'Could not save in this browser. Your bill will be lost when you close the page.');
+  }
+
+  function changed() {
+    persist();
+    show($('copyStatus'), '');
+    $('summaryText').hidden = true;
+    render();
+  }
+
+  function resetForm() {
+    editing = null;
+    $('what').value = '';
+    $('amount').value = '';
+    $('payer').value = '';
+    selected = everyone();
+    show($('expenseError'), '');
+  }
+
+  function renderFriends() {
+    var current = Bill.choices(state, null);
+    $('friendsEmpty').hidden = current.length > 0;
+    $('friendList').replaceChildren.apply($('friendList'), current.map(function (f) {
+      var remove = el('button', { type: 'button', className: 'quiet', textContent: 'Remove' });
+      remove.setAttribute('aria-label', 'Remove ' + f.name);
+      remove.addEventListener('click', function () {
+        Bill.removeFriend(state, f.id);
+        if (!Bill.choices(state, editing).some(function (c) { return c.id === f.id; })) selected.delete(f.id);
+        show($('friendError'), '');
+        changed();
+      });
+      return el('li', { className: 'split' }, [el('span', { textContent: f.name }), remove]);
+    }));
+  }
+
+  function renderForm() {
+    var payer = $('payer');
+    var current = payer.value;
+    var people = Bill.choices(state, editing);
+    var options = [el('option', { value: '', textContent: 'Choose a friend' })].concat(people.map(function (f) {
+      return el('option', { value: String(f.id), textContent: f.name });
+    }));
+    payer.replaceChildren.apply(payer, options);
+    payer.value = people.some(function (f) { return String(f.id) === current; }) ? current : '';
+
+    $('sharers').replaceChildren.apply($('sharers'), people.map(function (f) {
+      var box = el('input', { type: 'checkbox', checked: selected.has(f.id) });
+      box.addEventListener('change', function () {
+        if (box.checked) selected.add(f.id); else selected.delete(f.id);
+      });
+      return el('label', { className: 'check' }, [box, el('span', { textContent: f.name })]);
+    }));
+
+    $('needFriends').hidden = people.length > 0;
+    $('expenseForm').hidden = people.length === 0;
+    $('formTitle').textContent = editing === null ? 'Add an expense' : 'Edit expense';
+    $('saveExpense').textContent = editing === null ? 'Add expense' : 'Save changes';
+    $('cancelEdit').hidden = editing === null;
+  }
+
+  function renderExpenses() {
+    var names = {};
+    state.friends.forEach(function (f) { names[f.id] = f.name; });
+    $('total').textContent = Bill.format(Bill.total(state));
+    $('expensesEmpty').hidden = state.expenses.length > 0;
+    var newestFirst = state.expenses.slice().reverse();
+    $('expenseList').replaceChildren.apply($('expenseList'), newestFirst.map(function (e) {
+      var edit = el('button', { type: 'button', className: 'quiet', textContent: 'Edit' });
+      edit.setAttribute('aria-label', 'Edit ' + e.what);
+      edit.addEventListener('click', function () {
+        editing = e.id;
+        $('what').value = e.what;
+        $('amount').value = (e.paise / 100).toFixed(2).replace(/\.00$/, '');
+        selected = new Set(e.sharers);
+        show($('expenseError'), '');
+        renderForm();
+        $('payer').value = String(e.paidBy);
+        $('formTitle').scrollIntoView({ block: 'start' });
+        $('what').focus();
+      });
+      var del = el('button', { type: 'button', className: 'quiet danger', textContent: 'Delete' });
+      del.setAttribute('aria-label', 'Delete ' + e.what);
+      del.addEventListener('click', function () {
+        if (!window.confirm('Delete "' + e.what + '" (' + Bill.format(e.paise) + ')?')) return;
+        Bill.deleteExpense(state, e.id);
+        if (editing === e.id) resetForm();
+        changed();
+      });
+      return el('li', {}, [
+        el('div', { className: 'split' }, [
+          el('strong', { textContent: e.what }),
+          el('span', { className: 'amount', textContent: Bill.format(e.paise) })
+        ]),
+        el('div', { className: 'sub', textContent: names[e.paidBy] + ' paid · split between ' +
+          e.sharers.map(function (id) { return names[id]; }).join(', ') }),
+        el('div', { className: 'actions' }, [edit, del])
+      ]);
+    }));
+  }
+
+  function renderSettle() {
+    var any = state.expenses.length > 0;
+    $('settleEmpty').hidden = any;
+    $('settleBody').hidden = !any;
+
+    var list = Bill.transfers(state);
+    var items = list.map(function (t) { return el('li', { className: 'pay', textContent: Bill.transferLine(t) }); });
+    if (!items.length) items = [el('li', { textContent: 'Everyone is settled up. Nothing to pay.' })];
+    $('transferList').replaceChildren.apply($('transferList'), items);
+
+    $('balanceList').replaceChildren.apply($('balanceList'), Bill.balances(state).map(function (r) {
+      var status = r.net > 0 ? 'gets back ' + Bill.format(r.net) : r.net < 0 ? 'owes ' + Bill.format(-r.net) : 'settled';
+      return el('li', { className: 'split' }, [
+        el('div', {}, [
+          el('div', { textContent: r.name + (r.removed ? ' (removed)' : '') }),
+          el('div', { className: 'sub', textContent: 'Paid ' + Bill.format(r.paid) + ' · share ' + Bill.format(r.share) })
+        ]),
+        el('span', { className: 'amount', textContent: status })
+      ]);
+    }));
+  }
+
+  function render() {
+    renderFriends();
+    renderForm();
+    renderExpenses();
+    renderSettle();
+  }
+
+  $('friendForm').addEventListener('submit', function (event) {
+    event.preventDefault();
+    var friend;
+    try { friend = Bill.addFriend(state, $('friendName').value); }
+    catch (err) { show($('friendError'), err.message); return; }
+    if (editing === null) selected.add(friend.id);
+    $('friendName').value = '';
+    show($('friendError'), '');
+    changed();
+    $('friendName').focus();
+  });
+
+  $('expenseForm').addEventListener('submit', function (event) {
+    event.preventDefault();
+    try {
+      Bill.saveExpense(state, {
+        what: $('what').value,
+        amount: $('amount').value,
+        paidBy: Number($('payer').value),
+        sharers: Array.from(selected)
+      }, editing);
+    } catch (err) { show($('expenseError'), err.message); return; }
+    resetForm();
+    changed();
+  });
+
+  $('cancelEdit').addEventListener('click', function () {
+    resetForm();
+    renderForm();
+  });
+
+  $('clearAll').addEventListener('click', function () {
+    if (!window.confirm('Clear all friends and expenses? This cannot be undone.')) return;
+    state = Bill.empty();
+    resetForm();
+    $('friendName').value = '';
+    show($('friendError'), '');
+    changed();
+  });
+
+  function copyWithSelection(box) {
+    box.focus();
+    box.select();
+    try { return document.execCommand('copy'); } catch (err) { return false; }
+  }
+
+  $('copy').addEventListener('click', function () {
+    var box = $('summaryText');
+    box.value = Bill.summary(state);
+    box.hidden = false;
+    function done(ok) {
+      show($('copyStatus'), ok ? 'Copied. Paste it into your group chat.'
+        : 'Could not copy automatically. Press and hold the text below to copy it.');
+    }
+    var fallback = function () { done(copyWithSelection(box)); };
+    if (window.navigator.clipboard && window.navigator.clipboard.writeText) {
+      return window.navigator.clipboard.writeText(box.value).then(function () { done(true); }, fallback);
+    }
+    fallback();
+  });
+
+  // Keep two open tabs from overwriting each other.
+  window.addEventListener('storage', function (event) {
+    if (event.key !== Bill.KEY && event.key !== null) return;
+    state = Bill.load(storage).state;
+    resetForm();
+    render();
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

@@ -7,7 +7,8 @@ $made = Join-Path $work (Split-Path $Out -Leaf)
 New-Item -ItemType Directory -Force $work | Out-Null
 try {
   $version = (Get-Content "$PSScriptRoot\..\package.json" -Raw | ConvertFrom-Json).version
-  "[assembly: System.Reflection.AssemblyVersion(`"$version.0`")]" | Set-Content "$work\version.cs"
+  $about = @{ Version = "$version.0"; Product = 'Trio'; Company = 'Rohit Biradar'; Copyright = "Copyright $([char]169) 2026 Rohit Biradar" } # what Windows shows under Properties > Details
+  $about.Keys | ForEach-Object { "[assembly: System.Reflection.Assembly$_(`"$($about[$_])`")]" } | Set-Content "$work\version.cs" -Encoding utf8
   & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /target:winexe /platform:x64 /optimize `
     "/out:$made" "/win32icon:$PSScriptRoot\..\trio.ico" "/win32manifest:$PSScriptRoot\Trio.manifest" `
     "/r:$PSScriptRoot\Microsoft.Web.WebView2.Core.dll" "/r:$PSScriptRoot\Microsoft.Web.WebView2.WinForms.dll" `

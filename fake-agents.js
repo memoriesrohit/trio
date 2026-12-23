@@ -31,14 +31,16 @@ async function answer(prompt) {
   let text = `${agent} on ${model}: ${task.slice(0, 300)}`, denied = '';
   if (/^Split the user's request/.test(task)) text = '[{"agent":"gpt","task":"find facts"},{"agent":"gemini","task":"compare sources"}]';
   if (/^Plan how to reach/.test(task)) text = `Plan: {"summary":"A tiny site","done":["It opens"],"setup":"node setup.js","check":"node check.js","run":"node site.js","size":"${/big/.test(task) ? 'large' : 'small'}"}`;
-  if (/Build it now, completely/.test(task)) { // first try: the check fails
+  if (/Not done yet/.test(task)) { // GPT gets the first request again with it: its runs aren't kept
+    if (/the total is wrong/.test(task)) fs.writeFileSync('fixed.txt', 'yes');
+    else if (!exists('stubborn.txt')) fs.writeFileSync('reviewed.txt', 'yes'); // a stubborn builder doesn't follow the review
+    text = 'Fixed it.';
+  } else if (/Build it now, completely/.test(task)) { // first try: the check fails
     fs.writeFileSync('setup.js', 'console.log("installed")');
     fs.writeFileSync('check.js', 'if (!require("fs").existsSync("fixed.txt")) { console.error("the total is wrong"); process.exit(1); }');
     fs.writeFileSync('site.js', 'require("http").createServer((q, r) => r.end("<title>Tiny</title><h1>Hello</h1>")).listen(0, "127.0.0.1", function () { console.log("http://127.0.0.1:" + this.address().port); });');
+    if (/stubborn/.test(task)) fs.writeFileSync('stubborn.txt', 'yes');
     text = 'Built the site.';
-  } else if (/^Not done yet/.test(task)) {
-    fs.writeFileSync(/the total is wrong/.test(task) ? 'fixed.txt' : 'reviewed.txt', 'yes');
-    text = 'Fixed it.';
   }
   if (/Decide independently/.test(task)) text = agent === 'gpt' && !exists('reviewed.txt') ? '1. site.js: no title\nVERDICT: FIX' : 'All fine.\nVERDICT: DONE';
   if (/^You reviewed this project/.test(task)) text = exists('reviewed.txt') ? 'Fixed.\nVERDICT: DONE' : 'Still open.\nVERDICT: FIX';

@@ -81,13 +81,17 @@ export function parseMentions(text) {
   return Object.entries(parts).map(([agent, seg]) => ({ agent, task: [preamble, seg].filter(Boolean).join('\n') || text }));
 }
 
-export const planTask = (text, low = []) => `Split the user's request below into 2-4 independent subtasks that can run in parallel, and assign each one to the best agent:
-- gpt: the most up-to-date facts, news and current events; web research
-- gemini: broad web research with Google Search; comparing sources; long documents
-- claude: planning, reasoning, writing, code
-Spread the work: use at least two different agents, and give explanations and facts to gpt or gemini.${low.length ? ` Give nothing to ${low.join(' or ')} if another agent can do it: almost none of that plan is left.` : ''}
+const GOOD_AT = {
+  gpt: 'the most up-to-date facts, news and current events; web research',
+  gemini: 'broad web research with Google Search; comparing sources; long documents',
+  claude: 'planning, reasoning, writing, code',
+};
+// team: who can take a part right now; low: who should be spared
+export const planTask = (text, team, low = []) => `Split the user's request below into 2-4 independent subtasks that can run in parallel, and assign each one to the best agent:
+${team.map((a) => `- ${a}: ${GOOD_AT[a]}`).join('\n')}
+${team.length > 1 ? 'Spread the work: use at least two different agents, and give explanations and facts to gpt or gemini.' : 'You are the only one here, so every part goes to you.'}${low.length ? ` Give nothing to ${low.join(' or ')} if another agent can do it: almost none of that plan is left.` : ''}
 Each task must make sense on its own. Do not do the work yourself and do not use tools.
-Reply with ONLY a JSON array, for example [{"agent":"gemini","task":"..."},{"agent":"claude","task":"..."}]
+Reply with ONLY a JSON array, for example ${JSON.stringify(team.slice(-2).map((agent) => ({ agent, task: '...' })))}
 
 User request:
 ${text}`;
@@ -287,7 +291,7 @@ export function docxText(buf) {
   return '';
 }
 
-// ---- Goal mode: Claude plans and builds, Trio runs the approved commands and looks at the app, GPT and Gemini review.
+// ---- Goal mode: one agent plans and builds, Trio runs the approved commands and looks at the app, the others review.
 export const goalPlanTask = (goal) => `Plan how to reach the user's goal below in the project folder. Look at what is already there first. Do not build anything yet.
 Trio does the running: it runs the commands you list here (after the user approves them once), opens the app and gives you the results. While building you can only write files, so these commands must be enough for the whole job, and they cannot change later.
 - setup: installs what the project needs, or "" if nothing. Prefer few dependencies.
@@ -316,31 +320,33 @@ export const goalText = (g) => `${g.summary}\n\n**Done when:**\n${g.done.map((d)
 
 const goalFacts = (g) => `The user's goal:\n${g.text}\n\nIt is done when:\n${g.done.map((d) => `- ${d}`).join('\n')}\n\nCommands Trio runs (fixed):\n- setup: ${g.setup || '(none)'}\n- check: ${g.check || '(none)'}\n- run: ${g.run || '(none)'}${g.port ? `\n\nPort: a new web app listens on ${g.port}, which is free on this PC; an existing project keeps the port it has.` : ''}`;
 
-export const goalWork = (dir, agent) => agent === 'claude'
-  ? `You are building the user's project in ${dir}. Create and edit files only inside that folder. You cannot run commands: Trio runs the setup, check and run commands after your turn and sends you the output.`
+export const goalWork = (dir, agent, building) => building
+  ? `You are building the user's project in ${dir}. Create and edit files only inside that folder. ${agent === 'gpt' ? 'Use commands only to read and write files there, not to install, start or test anything' : 'You cannot run commands'}: Trio runs the setup, check and run commands after your turn and sends you the output.`
   : `You are reviewing a project in ${dir}. Read its files; do not change anything.`;
 
 export const buildTask = (g, feedback) => feedback
   ? `Not done yet. Fix these problems in the project, at their cause (never by weakening the check):\n\n${feedback}\n\nThen say in 1-3 simple sentences what you changed.`
   : `${goalFacts(g)}\n\nBuild it now, completely: real, working code with no placeholders or "to do" parts, and a check that tests the behaviour the user asked for. Design it like a careful product designer: neutral colours with one accent, clear type, even spacing, works on a phone; no gradients, glows or decorative emoji unless the user asked for them. Handle errors and empty states. Finish by saying in 2-4 simple sentences what you built.`;
 
+const ELSEWHERE = 'What can only be tried somewhere else, such as on a real phone or with a paid account, is not a reason for FIX: say in one line what the user should try.';
+
 export const goalReviewTask = (g, report, picture, open) => open
-  ? `You reviewed this project and found the problems below. Claude has changed it since, and Trio's automatic checks pass. Read only the files involved and check that each problem is fixed and the fix broke nothing. Do not look for new problems.
+  ? `You reviewed this project and found the problems below. It has been changed since, and Trio's automatic checks pass. Read only the files involved and check that each problem is fixed and the fix broke nothing. Do not look for new problems.
 
 ${open}
 
 The user's goal: ${g.text}
 
-Say in one short line per problem if it is fixed.
-End with exactly one line: VERDICT: DONE if all are fixed, or VERDICT: FIX if any is not.`
-  : `Claude built this and Trio's automatic checks passed. Decide independently if the user's goal is really met. Read the important files${picture ? ' and look at the attached screenshot of the running app' : ''}.
+Say in one short line per problem if it is fixed. ${ELSEWHERE}
+End with exactly one line: VERDICT: DONE if all are fixed, or VERDICT: FIX if any still needs a change in the project.`
+  : `A teammate built this and Trio's automatic checks passed. Decide independently if the user's goal is really met. Read the important files${picture ? ' and look at the attached screenshot of the running app' : ''}.
 
 ${goalFacts(g)}
 
 What Trio saw:
 ${report}
 
-Report only problems that matter to the user: something on the "done when" list that is missing or broken, a real bug, lost data, a security hole, or a page that looks broken. Name the file and the fix. No style opinions or extra features, and nothing its user would hardly ever meet, such as the same page open in two tabs, or attacks on an app that only runs on this PC. At most 5, most serious first.
+Report only problems that matter to the user: something on the "done when" list that is missing or broken, a real bug, lost data, a security hole, or a page that looks broken. Name the file and the fix. No style opinions or extra features, and nothing its user would hardly ever meet, such as the same page open in two tabs, or attacks on an app that only runs on this PC. At most 5, most serious first. ${ELSEWHERE}
 End with exactly one line: VERDICT: DONE if none of these remain, or VERDICT: FIX if any does.`;
 
 export const verdict = (text = '') => [...text.matchAll(/VERDICT:\W*(DONE|FIX)\b/gi)].at(-1)?.[1].toLowerCase() ?? '';

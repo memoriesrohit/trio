@@ -162,23 +162,23 @@ const claudeArgs = (dir, { resume, edits, rules = [], build = true, shell = buil
   ...(resume ? ['--resume', resume] : []),
   ...(edits ? ['--permission-mode', 'acceptEdits'] : []),
 ];
-// Gemini building: edits go through, commands need an allow rule (approved once per chat), downloads stay refused.
+// Gemini building: edits go through, commands need an allow rule (approved once per chat; none at all while it builds a goal), downloads stay refused.
 // shortcut: agy has no folder fence (tested: it also writes outside the project); the user accepted that risk.
-const agyBuild = (s, resume) => ['--mode', 'accept-edits', '--input-format', 'stream-json', '--output-format', 'stream-json', '--no-server',
-  '--settings', JSON.stringify({ permissions: { allow: s.allowed.map((c) => `command(${c})`), deny: ['download_url(*)', 'execute_url(*)'] } }),
+const agyBuild = (s, resume, shell) => ['--mode', 'accept-edits', '--input-format', 'stream-json', '--output-format', 'stream-json', '--no-server',
+  '--settings', JSON.stringify({ permissions: { allow: shell ? s.allowed.map((c) => `command(${c})`) : [], deny: [...(shell ? [] : ['command(*)']), 'download_url(*)', 'execute_url(*)'] } }),
   '--add-dir', dirOf(s), ...(resume ? ['--conversation', resume] : [])];
 const claudeRules = (s) => s.allowed.flatMap((c) => [`PowerShell(${c})`, `Bash(${c})`]);
 // Without a Windows sandbox GPT's every command is refused, even reading a file. "elevated" is the stronger one, but needs a one-time admin setup
-// (Codex notes it in its config) and can't start inside AppData (tested: commands land in C:\); "unelevated" needs neither, and also blocks writing.
+// (Codex notes it in its config) and can't start inside AppData (tested: commands land in C:\); "unelevated" needs neither. Both keep GPT's writing inside the project folder, or off (tested).
 function sandbox(dir) {
   let config = '';
   try { config = fs.readFileSync(path.join(HOME, '.codex', 'config.toml'), 'utf8'); } catch { /* no config yet */ }
   const ready = /^\[windows\][^[]*?^\s*sandbox\s*=\s*"elevated"/m.test(config), hidden = path.resolve(dir).toLowerCase().startsWith(path.join(HOME, 'AppData').toLowerCase() + path.sep);
   return ready && !hidden ? 'elevated' : 'unelevated';
 }
-const codexArgs = (dir, model, images = [], search = true) => [
+const codexArgs = (dir, model, images = [], search = true, write = false) => [
   ...(search ? ['--search'] : []), 'exec', '--json', '--skip-git-repo-check', '--ephemeral', '--ignore-user-config',
-  '-c', 'approval_policy=never', '--sandbox', 'read-only', '-c', `windows.sandbox="${sandbox(dir)}"`, ...model,
+  '-c', 'approval_policy=never', '--sandbox', write ? 'workspace-write' : 'read-only', '-c', `windows.sandbox="${sandbox(dir)}"`, ...model,
   ...images.flatMap((f) => ['-i', f]), // before -C, which ends the image list
   '-C', dir, '-',
 ];
@@ -408,27 +408,27 @@ function pictures(s, agent, session, cwd, since) {
   }
 }
 
+const imagesOf = (s, files) => files.filter((f) => IMAGE.test(f)).map((f) => path.join(dirOf(s), 'uploads', f)); // GPT gets pictures handed over; the others open them
 function ask(s, agent, task, { group, files = [], kind = 'answer', show = '', skip, speed, level = L.taskLevel(task, { files: files.length, work: Boolean(s.workspace) }) } = {}) {
-  const dir = dirOf(s);
   const prompt = packet(s, agent, task, { group, files, skip });
-  const opts = setup(s, agent, { images: files.filter((f) => IMAGE.test(f)).map((f) => path.join(dir, 'uploads', f)), speed, level });
+  const opts = setup(s, agent, { images: imagesOf(s, files), speed, level });
   const m = add(s, { role: 'agent', agent, kind, group, task: show, status: 'running', cwd: opts.cwd, speed, level, model: opts.model.name });
   return work(s, m, agent, prompt, opts);
 }
 
-// How each CLI starts. With a project folder, Claude and Gemini build in it; GPT reads it (Codex can't write on Windows: tested).
-// readOnly: a reviewer, which looks at the project but never changes it.
+// How each CLI starts. With a project folder, Claude and Gemini build in it and GPT reads it.
+// readOnly: a planner or reviewer, which looks at the project but never changes it. builder: builds a goal, so it writes files (GPT too) and leaves the commands to Trio.
 function setup(s, agent, o = {}) {
-  const { images = [], resume, edits = false, rules = [], speed, level, shell = true, readOnly = false } = o;
+  const { images = [], resume, edits = false, rules = [], speed, level, builder = false, readOnly = false } = o;
   const dir = dirOf(s), w = s.workspace, cwd = w || dir, model = pick(agent, speed, level);
-  const args = agent === 'claude' ? [...claudeArgs(dir, { resume, edits: Boolean(w) || edits, rules: [...claudeRules(s), ...rules], build: Boolean(w) && !readOnly, shell: shell && Boolean(w) && !readOnly }), ...model.args]
-    : agent === 'gpt' ? codexArgs(cwd, model.args, images)
-    : [...(w && !readOnly ? agyBuild(s, resume) : [...GEMINI, ...(w ? ['--add-dir', dir] : [])]), ...model.args];
+  const args = agent === 'claude' ? [...claudeArgs(dir, { resume, edits: Boolean(w) || edits, rules: [...claudeRules(s), ...rules], build: Boolean(w) && !readOnly, shell: Boolean(w) && !readOnly && !builder }), ...model.args]
+    : agent === 'gpt' ? codexArgs(cwd, model.args, images, true, builder)
+    : [...(w && !readOnly ? agyBuild(s, resume, !builder) : [...GEMINI, ...(w ? ['--add-dir', dir] : [])]), ...model.args];
   const lower = () => { // your own pick is never swapped behind your back
     const l = L.LEVELS[L.LEVELS.indexOf(model.level) - 1];
     return !model.own && l && pick(agent, 'auto', l).id !== model.id ? setup(s, agent, { ...o, speed: speed === 'fast' ? 'fast' : 'auto', level: l }) : null;
   };
-  const asks = !readOnly && shell && (agent !== 'gemini' || Boolean(w)); // otherwise what is refused is refused on purpose, and no card asks for your OK
+  const asks = !readOnly && !builder && (agent !== 'gemini' || Boolean(w)); // otherwise what is refused is refused on purpose, and no card asks for your OK
   return { cwd, args, model, lower, asks };
 }
 
@@ -542,7 +542,8 @@ function stopRun(s) {
 // Planning and memory updates are small: a stuck agent gets 3 minutes, then the next one takes over.
 const quick = (s, agent, level = 'light') => { // Trio's own small jobs: a fixed small model, whatever you picked for chatting
   const model = L.modelFor(MODELS[agent], level), args = modelArgs(agent, model, 'low');
-  return { model, cwd: dirOf(s), timeout: 3 * 60e3, args: agent === 'claude' ? [...CLAUDE_QUICK, ...args] : agent === 'gpt' ? codexArgs(dirOf(s), args, [], false) : [...GEMINI, ...args] };
+  const lower = () => { const l = L.LEVELS[L.LEVELS.indexOf(level) - 1]; return l ? quick(s, agent, l) : null; }; // a free account may only have the smallest
+  return { model, lower, cwd: dirOf(s), timeout: 3 * 60e3, args: agent === 'claude' ? [...CLAUDE_QUICK, ...args] : agent === 'gpt' ? codexArgs(dirOf(s), args, [], false) : [...GEMINI, ...args] };
 };
 
 // One turn at a time per chat; the HTTP request returns at once and progress streams over SSE.
@@ -574,27 +575,53 @@ async function sendJob(s, { text, files, mode, agent, speed }) {
   else await ask(s, agent, text, { group, files, speed });
 }
 
-// Auto-split: Claude plans, the parts run in parallel on the best agents, then Claude combines them.
+// Claude leads Split and Goal. When it can't, for whatever reason (a free account, its limit, not installed), GPT and then Gemini take the same card over.
+const CANT = { signin: "isn't signed in", limit: 'has reached its limit', offline: "can't be reached" };
+async function lead(s, m, job) {
+  const failed = [];
+  for (const agent of Object.keys(L.AGENTS)) {
+    const why = failed.filter((f) => f.problem !== 'missing').map((f) => `${L.AGENTS[f.agent]} ${CANT[f.problem] || "couldn't do it"}`).join(' and '); // one you never installed is no news
+    update(s, m, { agent, task: why && `${why}, so ${L.AGENTS[agent]} leads` });
+    const out = failed.map((f) => f.agent), st = await job(agent, out);
+    if (st.stopped || s.rt.stopped) return update(s, m, { status: 'stopped' });
+    if (!st.error) return { ...st, out };
+    failed.push({ agent, error: st.error, problem: L.problem(st.error) });
+    console.warn(`${L.AGENTS[agent]} couldn't lead: ${st.error}`);
+  }
+  const main = failed.find((f) => !['missing', 'signin'].includes(f.problem)) || failed[0]; // the one you use, so its trouble is the news
+  update(s, m, { agent: main.agent, task: '', status: 'error', problem: main.problem,
+    error: failed.map((f) => (f.error.startsWith(L.AGENTS[f.agent]) ? f.error : `${L.AGENTS[f.agent]}: ${f.error}`)).join('\n') });
+}
+// The agents in turn, until one can do it. Those that couldn't keep a card that says why.
+async function firstOf(agents, job) {
+  let m;
+  for (const a of new Set(agents)) if ((m = await job(a)).status !== 'error') break;
+  return m;
+}
+// Installed, and not one that just failed
+const team = (out) => ['gpt', 'gemini', 'claude'].filter((a) => findCli(a) && !out.includes(a));
+
+// Auto-split: one agent plans, the parts run in parallel on the best agents, then the planner combines them.
 async function split(s, text, group, files, speed) {
   const plan = add(s, { role: 'agent', agent: 'claude', kind: 'plan', group, status: 'running' });
-  const st = await call(s, 'claude', packet(s, 'claude', L.planTask(text, Object.keys(L.AGENTS).filter((a) => left(a) < LOW)), { group }), quick(s, 'claude', 'standard'));
-  if (st.stopped) return update(s, plan, { status: 'stopped' });
-  const steps = !st.error && L.parsePlan(st.text);
+  const st = await lead(s, plan, (a, out) => call(s, a, packet(s, a, L.planTask(text, team(out), team(out).filter((x) => left(x) < LOW)), { group }), quick(s, a, 'standard')));
+  if (!st) return;
+  const boss = plan.agent, steps = L.parsePlan(st.text);
   update(s, plan, {
     status: 'done',
     model: st.model,
     ...(st.usage && { usage: st.usage }),
     text: steps
       ? steps.map((x) => `- **${L.AGENTS[x.agent]}**: ${x.task}`).join('\n')
-      : `Couldn't split this one${st.error ? ` (${st.error})` : ''}, so Claude answers it directly.`,
+      : `Couldn't split this one, so ${L.AGENTS[boss]} answers it directly.`,
   });
   log(s, plan);
-  if (!steps) return ask(s, 'claude', text, { group, files, speed });
+  if (!steps) return ask(s, boss, text, { group, files, speed });
   const note = `\n\n(This is one part of a bigger request that teammates are handling in parallel. Do only this part. The whole request: "${L.clip(text, 800, '…')}")`;
-  const parts = await Promise.all(steps.map((x) => ask(s, x.agent, x.task + note, { group, files, speed, kind: 'subtask', show: x.task, level: L.taskLevel(x.task, { files: files.length, work: true }) })));
+  const parts = await Promise.all(steps.map((x) => firstOf([x.agent, boss], (a) => ask(s, a, x.task + note, { group, files, speed, kind: 'subtask', show: x.task, level: L.taskLevel(x.task, { files: files.length, work: true }) }))));
   if (s.rt.stopped) return;
   const results = parts.map((m) => ({ agent: m.agent, task: m.task, text: m.status === 'done' ? m.text : m.error || 'no result', error: m.status !== 'done' }));
-  await ask(s, 'claude', L.mergeTask(text, results), { group, files, speed, kind: 'merge', level: L.taskLevel(text, { work: true }) });
+  await firstOf([boss, ...team(st.out)], (a) => ask(s, a, L.mergeTask(text, results), { group, files, speed, kind: 'merge', level: L.taskLevel(text, { work: true }) }));
 }
 
 // ---- Goal mode. One approval covers the plan's commands; then build -> run and look -> review repeats until it works.
@@ -621,20 +648,23 @@ async function freePort() {
 
 async function goal(s, text, group, files, speed) {
   if (!s.workspace) { s.workspace = newProject(text); save(s); pushState(s); }
-  const planner = setup(s, 'claude', { speed, level: 'strong', readOnly: true }); // a good plan saves whole rounds
-  const m = add(s, { role: 'agent', agent: 'claude', kind: 'goal', group, status: 'running', speed, model: planner.model.name });
-  const port = freePort(); // looks while Claude plans
-  const st = await call(s, 'claude', packet(s, 'claude', L.goalPlanTask(text), { group, files, work: `The project folder is ${s.workspace}.${hasNpm() ? '' : " npm is not installed on this PC: use only Node's built-in modules, leave setup empty, and test with node."}` }), {
-    ...planner,
-    on: (o) => o.activity && emit(s, 'activity', { id: m.id, text: L.clip(o.activity, 300, '…') }),
+  const m = add(s, { role: 'agent', agent: 'claude', kind: 'goal', group, status: 'running', speed });
+  const port = freePort(); // looks while the plan is made
+  const st = await lead(s, m, (a) => {
+    const planner = setup(s, a, { speed, level: 'strong', readOnly: true, images: imagesOf(s, files) }); // a good plan saves whole rounds
+    update(s, m, { model: planner.model.name });
+    return call(s, a, packet(s, a, L.goalPlanTask(text), { group, files, work: `The project folder is ${s.workspace}.${hasNpm() ? '' : " npm is not installed on this PC: use only Node's built-in modules, leave setup empty, and test with node."}` }), {
+      ...planner,
+      on: (o) => o.activity && emit(s, 'activity', { id: m.id, text: L.clip(o.activity, 300, '…') }),
+    });
   });
-  if (st.stopped) return update(s, m, { status: 'stopped' });
-  const plan = !st.error && L.parseGoal(st.text);
-  if (!plan) return update(s, m, { status: 'error', error: st.error || "Claude's plan couldn't be read. Send the goal again, maybe with a bit more detail.", text: st.error ? '' : st.text });
+  if (!st) return;
+  const plan = L.parseGoal(st.text);
+  if (!plan) return update(s, m, { status: 'error', error: `${L.AGENTS[m.agent]}'s plan couldn't be read. Send the goal again, maybe with a bit more detail.`, text: st.text });
   const need = [...new Set([plan.setup, plan.check, plan.run])].filter((c) => c && !s.allowed.includes(c));
   update(s, m, {
     status: 'done', text: L.goalText(plan), model: st.model, ...(st.usage && { usage: st.usage }),
-    goal: { ...plan, text, files, port: await port, round: 0, max: ROUNDS, state: need.length ? 'waiting' : 'running', step: '', feedback: '', session: '', open: {}, passed: [] },
+    goal: { ...plan, text, files, out: st.out, port: await port, round: 0, max: ROUNDS, state: need.length ? 'waiting' : 'running', step: '', feedback: '', session: '', open: {}, passed: [] },
     ...(need.length && { approvals: need.map((command) => ({ tool: 'goal', command, what: command })) }),
   });
   log(s, m);
@@ -642,33 +672,35 @@ async function goal(s, text, group, files, speed) {
 }
 
 async function goalLoop(s, m) {
-  const g = m.goal, speed = m.speed, level = g.size === 'large' ? 'strong' : 'standard';
+  const g = m.goal, by = m.agent, name = L.AGENTS[by], speed = m.speed, level = g.size === 'large' ? 'strong' : 'standard'; // whoever made the plan builds it
   const set = (patch) => { Object.assign(g, patch); update(s, m, {}); };
   const halted = () => s.rt.stopped && (set({ state: 'stopped', step: 'You stopped it.' }), true);
   if (g.round && !g.feedback) g.feedback = 'You were interrupted. Finish whatever is incomplete; if nothing is, change nothing.';
   set({ state: 'running', max: g.round + ROUNDS });
+  let touched = true; // whether the files changed since the last review
   while (g.round < g.max) {
     const show = `round ${g.round + 1}`;
-    set({ round: g.round + 1, step: g.feedback ? 'Claude is fixing problems' : 'Claude is building' });
-    const opts = setup(s, 'claude', { resume: g.session, speed, level, shell: false });
+    set({ round: g.round + 1, step: g.feedback ? `${name} is fixing problems` : `${name} is building` });
+    const opts = setup(s, by, { resume: g.session, speed, level, builder: true, images: imagesOf(s, g.files) });
     const task = L.buildTask(g, g.feedback);
-    const prompt = g.session ? task : packet(s, 'claude', g.feedback ? `${L.buildTask(g)}\n\nThe project is partly built. ${task}` : task, { group: m.group, files: g.files, work: L.goalWork(s.workspace, 'claude') });
-    const c = add(s, { role: 'agent', agent: 'claude', kind: 'build', group: newId(), task: show, status: 'running', cwd: opts.cwd, speed, model: opts.model.name });
-    await work(s, c, 'claude', prompt, opts);
+    const prompt = g.session ? task : packet(s, by, g.feedback ? `${L.buildTask(g)}\n\nThe project is partly built. ${task}` : task, { group: m.group, files: g.files, work: L.goalWork(s.workspace, by, true) });
+    const c = add(s, { role: 'agent', agent: by, kind: 'build', group: newId(), task: show, status: 'running', cwd: opts.cwd, speed, model: opts.model.name });
+    await work(s, c, by, prompt, opts);
     if (halted()) return;
-    if (c.status !== 'done') return set({ state: 'stuck', step: `Claude couldn't finish this round: ${c.error}`, session: '' }); // Keep going starts a fresh Claude session
-    set({ session: c.cliSession || '' });
+    if (c.status !== 'done') return set({ state: 'stuck', step: `${name} couldn't finish this round: ${c.error}`, session: '' }); // Keep going starts a fresh session
+    touched ||= !!c.changes;
+    set({ session: by === 'gpt' ? '' : c.cliSession || '' }); // GPT's runs aren't kept (--ephemeral): it reads the project again each round
 
     set({ step: 'Trio is running and testing it' });
     const checks = [], picture = await verify(s, g, c, checks);
     if (halted()) return;
     const bad = checks.filter((x) => !x.ok);
     if (bad.length) { set({ feedback: L.report(bad) }); continue; }
-    g.feedback = ''; // it works; from here only a reviewer can send it back
-
     // One full review each. After that a reviewer only checks its own open points: fresh hunts every round never end and eat your limits.
-    const who = Object.keys(g.open).length ? Object.keys(g.open) : ['gpt', 'gemini'], names = (list) => list.map((a) => L.AGENTS[a]).join(' and ');
-    set({ step: `${names(who)} ${who.length > 1 ? 'are' : 'is'} reviewing it` });
+    const open = Object.keys(g.open), who = open.length ? open : team([by, ...(g.out || [])]), names = (list) => list.map((a) => L.AGENTS[a]).join(' and ');
+    if (open.length && !touched) return set({ state: 'stuck', step: `It runs and passes its checks. ${names(open)} still ${open.length > 1 ? 'have' : 'has'} a point, but ${name} saw nothing to change. Read both and decide.` }); // the same files would only get the same review
+    g.feedback = ''; // it works; from here only a reviewer can send it back
+    if (who.length) set({ step: `${names(who)} ${who.length > 1 ? 'are' : 'is'} reviewing it` });
     const group = newId();
     const reviews = await Promise.all(who.map((a) => {
       const images = picture ? [path.join(dirOf(s), 'uploads', picture)] : [];
@@ -677,11 +709,12 @@ async function goalLoop(s, m) {
       return run(s, r, a, L.buildPacket({ agent: a, task: L.goalReviewTask(g, L.report(checks), picture, g.open[a]), brief: '', history: [], files: images, transcriptPath: path.join(dirOf(s), 'transcript.md'), work: L.goalWork(opts.cwd, a) }), opts);
     }));
     if (halted()) return;
+    touched = false;
     const result = (v) => reviews.filter((r) => (r.status === 'done' ? L.verdict(r.text) : '') === v);
     set({ passed: [...g.passed, ...result('done').map((r) => r.agent)], open: Object.fromEntries(result('fix').map((r) => [r.agent, r.text])) });
     if (result('fix').length) { set({ feedback: result('fix').map((r) => `${L.AGENTS[r.agent]}'s review:\n${r.text}`).join('\n\n') }); continue; }
     const missing = result('').map((r) => r.agent);
-    return set({ state: 'done', step: [g.passed.length ? `It runs, passes its checks, and ${names(g.passed)} found nothing left to fix.` : 'It runs and passes its checks.', missing.length && `${names(missing)} couldn't give a verdict, so try it yourself too.`].filter(Boolean).join(' ') });
+    return set({ state: 'done', step: [g.passed.length ? `It runs, passes its checks, and ${names(g.passed)} found nothing left to fix.` : 'It runs and passes its checks.', missing.length ? `${names(missing)} couldn't give a verdict, so try it yourself too.` : !who.length && 'No other agent was there to review it, so try it yourself too.'].filter(Boolean).join(' ') });
   }
   set({ state: 'stuck', step: `Not finished after ${g.round} rounds. The last problems are below.` });
 }
@@ -991,11 +1024,11 @@ async function handle(req, res) {
     return reply(res, 200, { ok: true });
   }
   if (action === 'retry') { // the same question again, to the same agent or another one
-    const m = s.messages.find((x) => x.id === b.messageId && x.role === 'agent' && x.status !== 'running' && ['answer', 'goal'].includes(x.kind));
+    const m = s.messages.find((x) => x.id === b.messageId && x.role === 'agent' && x.status !== 'running' && ['answer', 'plan', 'goal'].includes(x.kind));
     const q = m && s.messages.find((x) => x.role === 'user' && x.group === m.group), files = q?.files || [];
     if (!q || !isAgent(b.agent)) throw httpError(400, 'Nothing to try again.');
     const speed = SPEEDS.includes(b.speed) ? b.speed : 'auto', group = q.group;
-    turn(s, () => m.kind === 'goal' ? goal(s, q.text, group, files, speed)
+    turn(s, () => m.kind !== 'answer' ? { plan: split, goal }[m.kind](s, q.text, group, files, speed)
       : ask(s, b.agent, m.task || L.parseMentions(q.text)?.find((p) => p.agent === m.agent)?.task || q.text, { group, files, speed, skip: m.id, show: m.task }));
     return reply(res, 200, { ok: true });
   }

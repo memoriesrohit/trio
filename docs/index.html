@@ -1,0 +1,729 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Trio: Claude, GPT and Gemini in one chat</title>
+<meta name="description" content="A free Windows app that puts Claude, GPT and Gemini in one chat. Ask one or all three, let them share a job, or give them a goal and watch them build it.">
+<link rel="canonical" href="https://memoriesrohit.github.io/trio/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://memoriesrohit.github.io/trio/">
+<meta property="og:title" content="Trio: Claude, GPT and Gemini in one chat">
+<meta property="og:description" content="A free Windows app. Ask one or all three, let them share a job, or give them a goal and watch them build it.">
+<meta property="og:image" content="https://memoriesrohit.github.io/trio/card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#131315" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="geist.woff2" as="font" type="font/woff2" crossorigin>
+<script>document.documentElement.className = 'js' + (/Windows/.test(navigator.userAgent) ? '' : ' elsewhere');</script>
+<style>
+/* Flat and neutral, like the app: colour only says which AI is speaking. Only transform and opacity move. */
+@font-face{font-family:Geist;src:url(geist.woff2) format("woff2");font-weight:100 900;font-display:swap}
+:root{
+  --bg:#fff;--tint:#f5f6f7;--raise:#fff;--ink:#15171b;--soft:#575b64;--line:#e2e4e8;--strong:#c9ccd2;
+  --claude:#e8693f;--gpt:#12a37c;--gemini:#4a7cf0; /* the symbol's own colours */
+  --claude-t:#b54820;--gpt-t:#0a7859;--gemini-t:#2a59cc; /* the same, dark enough for text */
+  --ok:#0f7a4d;--bad:#b3261e;--shade:0 1px 2px rgb(20 23 30/.05),0 24px 60px -28px rgb(20 23 30/.28);
+  --ease:cubic-bezier(.2,.75,.2,1);--spring:linear(0,.009,.035 2.1%,.141,.281 6.7%,.723 12.9%,.938 16.7%,1.017,1.077,1.121,1.149 24.3%,1.159,1.163,1.161,1.154 29.9%,1.129 32.8%,1.051 39.6%,1.017 43.1%,.991,.977 51%,.974 53.8%,.975 57.1%,.997 69.8%,1.003 76.9%,1.004 83.8%,1);
+  --on:#15171b; /* text on the circles */
+  --mono:"Cascadia Code",ui-monospace,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#131315;--tint:#1a1a1d;--raise:#1d1d21;--ink:#ededf1;--soft:#a5a6ae;--line:#2c2c32;--strong:#45464e;
+  --claude-t:#f29468;--gpt-t:#46c79a;--gemini-t:#8fb0ff;--on:#000;--ok:#5bcb8b;--bad:#f38078;--shade:0 1px 2px rgb(0 0 0/.3),0 24px 60px -28px rgb(0 0 0/.8);
+}}
+.claude{--hue:var(--claude);--hue-t:var(--claude-t)}.gpt{--hue:var(--gpt);--hue-t:var(--gpt-t)}.gemini{--hue:var(--gemini);--hue-t:var(--gemini-t)}
+*{box-sizing:border-box;margin:0}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{background:var(--bg);color:var(--ink);font:400 17px/1.55 Geist,system-ui,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased;overflow-x:clip}
+a{color:inherit;text-underline-offset:3px}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:0;padding:0;text-align:inherit}
+img,svg,iframe{display:block;max-width:100%}
+:focus-visible{outline:2px solid var(--gemini);outline-offset:3px;border-radius:6px}
+.wrap{width:min(1180px,100% - clamp(40px,8vw,96px));margin-inline:auto}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+h1,h2{font-weight:600;letter-spacing:-.042em;text-wrap:balance}
+h2{font-size:clamp(34px,4.6vw,58px);line-height:1.02}
+h3{font-size:19px;font-weight:600;letter-spacing:-.015em;line-height:1.3}
+section{--pad:clamp(72px,8.4vw,120px);padding-block:var(--pad);scroll-margin-top:calc(100px - var(--pad))}
+.lead{font-size:clamp(17px,1.5vw,20px);color:var(--soft);max-width:34em;text-wrap:pretty}
+
+/* Buttons */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:11px;min-height:54px;padding:0 24px;border-radius:12px;background:var(--ink);color:var(--bg);font-weight:550;text-decoration:none;white-space:nowrap;transition:background .2s,scale .2s var(--ease)}
+.btn:hover{background:color-mix(in srgb,var(--ink) 86%,var(--bg))}
+.btn:active{scale:.975}
+.btn svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;overflow:visible}
+.btn .drop{transition:translate .35s var(--spring)}
+.btn:hover .drop{translate:0 2.5px}
+.btn.small{min-height:44px;padding:0 17px;border-radius:9px;font-size:15px}
+.quiet{display:inline-flex;align-items:center;min-height:44px;font-weight:500;color:var(--ink);text-decoration-color:var(--strong)}
+.quiet:hover{text-decoration-color:currentColor}
+.only-else{display:none}.elsewhere .only-else{display:inline-flex}.elsewhere .only-win{display:none}
+
+/* Top bar */
+.bar{position:sticky;top:0;z-index:20;background:var(--bg);border-bottom:1px solid transparent;transition:border-color .2s}
+.bar.off{border-color:var(--line)}
+.bar .wrap{display:flex;align-items:center;gap:30px;min-height:68px}
+.brand{display:flex;align-items:center;gap:10px;min-height:44px;font-size:20px;font-weight:650;letter-spacing:-.03em;text-decoration:none;margin-right:auto}
+.brand svg{width:27px;height:27px}
+.bar nav{display:flex;gap:26px;font-size:15px}
+.bar nav a{color:var(--soft);text-decoration:none;padding:11px 0}
+.bar nav a:hover{color:var(--ink)}
+
+/* First screen */
+.hero{padding-block:clamp(28px,4vw,60px) clamp(48px,7vw,90px)}
+.hero .wrap{display:grid;grid-template-columns:minmax(0,1.32fr) minmax(0,1fr);align-items:center;gap:clamp(28px,4vw,64px)}
+h1{font-size:clamp(43px,6.7vw,88px);line-height:.97;margin-bottom:26px}
+h1 b{font-weight:inherit;color:var(--hue-t)}
+h1 .l{display:inline-block;overflow:clip;overflow-clip-margin:.12em;vertical-align:top}
+h1 .l>*{display:inline-block}
+.js h1 .l>*{animation:lift .8s var(--ease) both;animation-delay:calc(var(--i)*55ms + 60ms)}
+@keyframes lift{from{translate:0 118%}}
+.cta{display:flex;flex-wrap:wrap;align-items:center;gap:12px 26px;margin-top:34px}
+.facts{display:flex;flex-wrap:wrap;gap:4px 22px;margin-top:20px;padding:0;list-style:none;font-size:15px;color:var(--soft)}
+.sym-big{width:100%;height:auto;overflow:visible;user-select:none;-webkit-user-select:none;cursor:default;touch-action:pan-y}
+.sym-big .n{font-size:20px;font-weight:650;letter-spacing:-.03em;fill:var(--on);text-anchor:middle}
+.sym-big .d{font-size:11.5px;font-weight:500;fill:var(--on);text-anchor:middle}
+.sym-big circle{transition:scale .5s var(--spring);transform-box:fill-box;transform-origin:center}
+.hero:has(h1 .claude:hover) .orb:nth-child(1) circle,.hero:has(h1 .gpt:hover) .orb:nth-child(2) circle,.hero:has(h1 .gemini:hover) .orb:nth-child(3) circle,.orb:hover circle{scale:1.05}
+.js .sym-big .tag{animation:show .5s .75s both}
+@keyframes show{from{opacity:0}}
+
+/* How they work together: choose a mode, watch it happen */
+.how{background:var(--tint);border-block:1px solid var(--line)}
+.how-top{display:grid;gap:14px;margin-bottom:clamp(26px,3vw,40px)}
+.how-grid{display:grid;grid-template-columns:minmax(0,330px) minmax(0,1fr);gap:clamp(24px,3.4vw,52px);align-items:start}
+.modes{display:grid;gap:4px}
+.modes button{position:relative;display:grid;grid-template-columns:46px 1fr;gap:2px 14px;padding:17px 16px 18px;border-radius:13px;color:var(--soft);transition:background .25s,color .25s}
+.modes button:hover{color:var(--ink)}
+.modes button[aria-selected=true]{background:var(--raise);color:var(--ink);box-shadow:0 0 0 1px var(--line)}
+.modes svg{grid-row:1/3;width:46px;height:28px;overflow:visible}
+.modes b{font-size:19px;font-weight:600;letter-spacing:-.02em;line-height:28px}
+.modes span{font-size:15px;line-height:1.45;color:var(--soft)}
+.modes circle{fill:none;stroke:var(--strong);stroke-width:1.6;transition:fill .3s,stroke .3s;transform-box:fill-box;transform-origin:center}
+.modes path{fill:none;stroke:var(--strong);stroke-width:1.6}
+.modes [aria-selected=true] .on{fill:var(--hue);stroke:var(--hue);animation:pop .55s var(--spring) both;animation-delay:calc(var(--i,0)*90ms)}
+@keyframes pop{from{scale:.4}}
+.modes [aria-selected=true] .turn{animation:turn 1.4s var(--ease) both;transform-origin:22px 14px}
+@keyframes turn{from{rotate:-300deg}}
+.mode-note{display:none}
+
+/* The demo: the app's own window, playing real chats */
+.app{position:relative;height:clamp(480px,100svh - 196px,606px);display:grid;grid-template-rows:auto minmax(0,1fr) auto;border:1px solid var(--line);border-radius:14px;background:var(--raise);box-shadow:var(--shade);overflow:hidden;font-size:14.5px;line-height:1.55}
+.app-top{display:flex;align-items:center;gap:9px;min-height:48px;padding:0 8px 0 16px;border-bottom:1px solid var(--line);font-size:13.5px;color:var(--soft)}
+.app-top svg{width:19px;height:19px}
+.app-top b{font-weight:600;color:var(--ink)}
+.app-top button{margin-left:auto;min-height:40px;padding:0 12px;border-radius:8px;font-weight:500}
+.app-top button:hover{background:var(--tint);color:var(--ink)}
+.log{overflow:hidden;position:relative;scrollbar-width:thin;scrollbar-color:var(--strong) transparent;scrollbar-gutter:stable}
+.log.open{overflow-y:auto}
+.log-in{display:grid;gap:18px;padding:22px 14px 26px 22px}
+.you{justify-self:end;max-width:min(86%,460px);padding:9px 14px;border-radius:12px;background:var(--tint);animation:rise .35s var(--ease) both}
+.row{display:grid;gap:18px}
+.row.three{grid-template-columns:repeat(3,minmax(0,1fr));gap:0;border:1px solid var(--line);border-radius:12px}
+.row.three .card{padding:13px 15px 15px;font-size:13.5px}
+.row.three .card+.card{border-left:1px solid var(--line)}
+.card header{display:flex;align-items:center;gap:8px;min-height:24px;margin-bottom:5px;font-size:13.5px}
+.card header b{font-weight:600}
+.card header span{color:var(--soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.card header span:last-child{margin-left:auto;font-size:12.5px}
+.dot{flex:none;width:11px;height:11px;border-radius:50%;background:var(--hue)}
+.card.wait .dot{opacity:0}
+.card.busy .dot{animation:breathe 1.1s ease-in-out infinite}
+@keyframes breathe{50%{opacity:.3}}
+.card ol,.card ul{padding-left:1.35em;display:grid;gap:4px}
+.card li::marker{color:var(--soft)}
+.card strong{font-weight:600}
+.card p+p,.card p+ul,.card p+ol,.card ul+p,.card ol+p{margin-top:7px}
+.w{animation:show .3s both;animation-delay:calc(var(--i)*22ms)}
+@keyframes rise{from{opacity:0;translate:0 8px}}
+.fly{position:absolute;z-index:5;left:-5.5px;top:-5.5px;pointer-events:none}
+.parts{list-style:none;padding:0!important;gap:9px!important}
+.parts li{display:grid;grid-template-columns:11px 1fr;gap:10px;align-items:start}
+.parts .dot{margin-top:6px}
+.ask{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin-top:12px;padding:11px 13px;border:1px solid var(--strong);border-radius:11px;font-size:13.5px;animation:rise .4s var(--ease) both}
+.ask code{font:12.5px var(--mono);padding:3px 7px;border-radius:6px;background:var(--tint)}
+.ask button{margin-left:auto;min-height:34px;padding:0 14px;border-radius:8px;background:var(--ink);color:var(--bg);font-weight:550;transition:scale .15s}
+.ask button.down{scale:.94}
+.ask.ok{border-color:var(--line);color:var(--soft)}
+.loop{padding:14px 16px 15px;border:1px solid var(--line);border-radius:12px;animation:rise .4s var(--ease) both}
+.loop h4{display:flex;justify-content:space-between;gap:12px;font-size:13.5px;font-weight:600}
+.loop h4 span{font-weight:400;color:var(--soft);text-align:right}
+.loop ol{position:relative;display:grid;grid-template-columns:repeat(3,1fr);list-style:none;padding:0;margin:15px 0 0;text-align:center;font-size:13px;color:var(--soft)}
+.loop li{position:relative;display:grid;justify-items:center;gap:6px}
+.loop li i{position:relative;z-index:1;width:22px;height:22px;border-radius:50%;background:var(--raise);border:2px solid var(--strong);display:grid;place-items:center;transition:background .25s,border-color .25s}
+.loop li+li::before{content:"";position:absolute;right:50%;top:10px;width:100%;height:2px;background:var(--line)}
+.loop li+li::after{content:"";position:absolute;right:50%;top:10px;width:100%;height:2px;background:var(--ok);scale:0 1;transform-origin:left;transition:scale .4s var(--ease)}
+.loop li.done i{background:var(--ok);border-color:var(--ok)}
+.loop li.done i::after{content:"";width:5px;height:9px;border:solid var(--raise);border-width:0 2px 2px 0;rotate:42deg;translate:0 -1px}
+.loop li.done+li::after{scale:1 1}
+.loop li.now{color:var(--ink)}
+.loop li.now i{border-color:var(--ink)}
+.loop li.now i::after{content:"";width:8px;height:8px;border-radius:50%;background:var(--hue,var(--ink));animation:breathe 1s ease-in-out infinite}
+.loop li.bad i{border-color:var(--bad)}
+.loop li.bad i::after{content:"";width:8px;height:2px;background:var(--bad)}
+.loop p{margin-top:13px;padding-top:12px;border-top:1px solid var(--line);animation:rise .4s var(--ease) both}
+.loop p b{font-weight:600}
+.loop.won{border-color:var(--ok)}
+.loop.won h4{color:var(--ok)}
+.composer{margin:0 16px 16px;padding:12px 12px 11px 15px;border:1px solid var(--strong);border-radius:13px}
+.composer p{min-height:44px;line-height:22px;overflow-wrap:anywhere}
+.composer p:empty::before{content:"Message Trio";color:var(--soft)}
+.composer div{display:flex;align-items:center;justify-content:space-between;margin-top:8px}
+.pick{display:flex;gap:2px;padding:3px;border-radius:9px;background:var(--tint);font-size:13px}
+.pick span{padding:3px 11px;border-radius:7px;color:var(--soft)}
+.pick span.on{background:var(--raise);color:var(--ink);font-weight:550;box-shadow:0 0 0 1px var(--line)}
+.go{display:grid;place-items:center;width:34px;height:34px;border-radius:9px;background:var(--ink);transition:scale .15s}
+.go.down{scale:.86}
+.go svg{width:17px;height:17px;fill:none;stroke:var(--bg);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.still *{animation:none!important;transition:none!important}
+
+/* What they built: the finished app, live */
+.built{background:#15171b;color:#ededf1;--soft:#a9abb4;--line:#34363d}
+.built .wrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.32fr);gap:clamp(30px,5vw,76px);align-items:center}
+.built blockquote{margin:24px 0 0;font-size:clamp(18px,1.6vw,21px);line-height:1.45}
+.built dl{display:grid;gap:0;margin-top:30px;font-size:16px}
+.built dl div{display:grid;grid-template-columns:118px 1fr;gap:14px;padding:13px 0;border-top:1px solid var(--line)}
+.built dt{color:var(--soft)}
+.built dd{margin:0}
+.frame{border-radius:14px;overflow:hidden;background:#f5f5f4}
+.frame p{display:flex;align-items:center;gap:9px;padding:0 16px;min-height:44px;font-size:13.5px;color:#4d5058;background:#e9e9e7}
+.frame p::before{content:"";width:8px;height:8px;border-radius:50%;background:#12a37c}
+.frame iframe{width:100%;height:640px;border:0;color-scheme:light}
+
+/* Which accounts do you have? */
+.need-grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:clamp(28px,4vw,64px);margin-top:clamp(28px,4vw,52px);align-items:start}
+.acc{display:grid;grid-template-columns:1fr auto;align-items:center;gap:12px 20px;min-width:0;padding:19px 0;border:solid var(--line);border-width:1px 0 0}
+.acc:last-child{border-bottom:1px solid var(--line)}
+.acc legend{float:left;display:flex;align-items:center;gap:11px;font-size:19px;font-weight:600;letter-spacing:-.02em;padding:0}
+.acc .dot{width:14px;height:14px}
+.choice{display:grid;grid-template-columns:repeat(3,1fr);padding:4px;border-radius:11px;background:var(--tint)}
+.choice label{position:relative;display:grid;place-items:center;min-height:40px;padding:0 17px;border-radius:8px;font-size:15px;color:var(--soft);cursor:pointer;transition:color .2s}
+.choice input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.choice label:has(:checked){background:var(--raise);color:var(--ink);font-weight:550;box-shadow:0 0 0 1px var(--strong)}
+.choice label:has(:focus-visible){outline:2px solid var(--gemini);outline-offset:2px}
+.verdict{display:grid;grid-template-columns:104px 1fr;gap:4px 24px;padding:26px;border-radius:16px;background:var(--tint)}
+.verdict svg{grid-row:1/9;width:104px;height:104px}
+.verdict circle{transition:opacity .4s,scale .6s var(--spring);transform-box:fill-box;transform-origin:center}
+.verdict circle.no{opacity:.16;scale:.82}
+.verdict h3{font-size:23px;letter-spacing:-.03em}
+.verdict p{color:var(--soft);font-size:16px;margin-top:7px}
+
+/* Install */
+.steps{list-style:none;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(24px,3vw,44px);margin-top:clamp(30px,4vw,56px);counter-reset:s}
+.steps li{display:grid;grid-template-rows:216px auto;gap:20px;align-content:start}
+.pic{display:grid;place-items:center;padding:22px;border-radius:14px;background:var(--tint);border:1px solid var(--line);overflow:hidden}
+.pic img{width:100%;height:auto;border-radius:8px;box-shadow:var(--shade)}
+.file{display:flex;align-items:center;gap:14px;width:min(100%,290px);padding:14px 16px;border-radius:12px;background:var(--raise);box-shadow:var(--shade)}
+.file svg{width:40px;height:40px;flex:none}
+.file b{display:block;font-weight:600;line-height:1.3}
+.file span{font-size:14px;color:var(--soft)}
+.steps h3{counter-increment:s;margin-bottom:6px}
+.steps h3::before{content:counter(s) ". "}
+.steps p{color:var(--soft);font-size:16px}
+.steps p+p{margin-top:9px}
+.steps strong{color:var(--ink);font-weight:600}
+
+/* Questions */
+.ask-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:clamp(24px,5vw,90px)}
+details{border-top:1px solid var(--line);interpolate-size:allow-keywords}
+details:last-child{border-bottom:1px solid var(--line)}
+summary{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:20px 0;font-size:19px;font-weight:550;letter-spacing:-.015em;cursor:pointer;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"";flex:none;width:9px;height:9px;margin-right:5px;border:solid var(--soft);border-width:0 2px 2px 0;rotate:45deg;translate:0 -3px;transition:rotate .3s var(--ease),translate .3s var(--ease)}
+details[open] summary::after{rotate:225deg;translate:0 2px}
+details::details-content{block-size:0;overflow:clip;transition:block-size .35s var(--ease),content-visibility .35s allow-discrete}
+details[open]::details-content{block-size:auto}
+details p{padding:0 40px 22px 0;color:var(--soft);max-width:60ch}
+details p+p{margin-top:-10px}
+
+/* The end */
+.end{position:relative;padding-bottom:calc(min(420px,56.25vw) + 44px);text-align:center;overflow:clip;border-top:1px solid var(--line)}
+.end h2{font-size:clamp(40px,7vw,92px);max-width:9em;margin-inline:auto}
+.end .cta{justify-content:center}
+.end .facts{justify-content:center}
+.end>svg{position:absolute;left:50%;bottom:0;width:min(1120px,150vw);max-width:none;height:auto;translate:-50% 0}
+@supports (animation-timeline:view()){
+  .js .end>svg circle{animation:up linear both;animation-timeline:view(block);animation-range:entry 0% entry 100%}
+  .js .end>svg circle:nth-child(2){--from:220px}.js .end>svg circle:nth-child(1){--from:120px}.js .end>svg circle:nth-child(3){--from:300px}
+  @keyframes up{from{translate:0 var(--from)}}
+}
+footer{padding-block:34px 44px;font-size:15px;color:var(--soft)}
+footer .wrap{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px 40px;align-items:start}
+footer p{max-width:62ch}
+footer p+p{margin-top:8px}
+footer nav{display:flex;flex-wrap:wrap;gap:4px 22px}
+footer nav a{padding:10px 0;color:var(--ink)}
+
+/* Things that come up as you scroll */
+.js .rise{opacity:0;translate:0 26px;transition:opacity .7s var(--ease),translate .8s var(--ease);transition-delay:calc(var(--i,0)*80ms)}
+.js .rise.in{opacity:1;translate:none}
+
+@media (max-width:1000px){
+  .bar nav,.sym-big .d{display:none}
+  .how-grid{grid-template-columns:minmax(0,1fr)}
+  .modes{grid-template-columns:repeat(4,1fr);gap:4px;padding:4px;border-radius:15px;background:var(--bg);box-shadow:0 0 0 1px var(--line)}
+  .modes button{grid-template-columns:1fr;justify-items:center;gap:4px;padding:11px 4px 9px;border-radius:11px}
+  .modes button[aria-selected=true]{background:var(--tint)}
+  .modes svg{grid-row:auto}
+  .modes b{font-size:16px;line-height:24px}
+  .modes span{display:none}
+  .mode-note{display:block;min-height:3.1em;margin:-8px 4px -6px;color:var(--soft)}
+  .built .wrap,.need-grid,.ask-grid{grid-template-columns:minmax(0,1fr)}
+  .steps{grid-template-columns:minmax(0,1fr);max-width:560px}
+  .steps li{grid-template-rows:auto auto}
+  .pic{min-height:180px}
+}
+@media (max-width:720px){
+  body{font-size:16px}
+  .hero .wrap{grid-template-columns:minmax(0,1fr);gap:20px}
+  .hero-sym{order:-1;width:min(270px,72vw);margin:0 auto 4px}
+  .btn{width:100%}.btn.small{width:auto}
+  .cta .quiet{margin-inline:auto}
+  .app{height:clamp(500px,100svh - 150px,640px)}
+  .log-in{padding:16px 14px 20px;gap:14px}
+  .row.three{grid-template-columns:minmax(0,1fr)}
+  .row.three .card{padding:10px 13px 12px}
+  .row.three .card+.card{border-left:0;border-top:1px solid var(--line)}
+  .composer{margin:0 10px 10px}
+  .pick span{padding:3px 8px}
+  .card header span:last-child{display:none}
+  .built dl div{grid-template-columns:92px 1fr}
+  .acc{grid-template-columns:minmax(0,1fr)}
+  .verdict{grid-template-columns:minmax(0,1fr);gap:4px;padding:22px}
+  .verdict svg{width:84px;height:84px;margin-bottom:8px}
+  footer .wrap{grid-template-columns:minmax(0,1fr)}
+}
+@media (prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  *,*::before,*::after{animation:none!important;transition:none!important}
+  .js .rise{opacity:1;translate:none}
+}
+</style>
+<noscript><style>.app,.frame,.need-grid{display:none!important}</style></noscript>
+</head>
+<body>
+<svg class="sr" aria-hidden="true"><symbol id="sym" viewBox="5 6 54 51"><circle cx="32" cy="21" r="15" style="fill:var(--claude)"/><circle cx="20" cy="42" r="15" opacity=".9" style="fill:var(--gpt)"/><circle cx="44" cy="42" r="15" opacity=".9" style="fill:var(--gemini)"/></symbol></svg>
+
+<header class="bar">
+  <div class="wrap">
+    <a class="brand" href="#top"><svg aria-hidden="true"><use href="#sym"/></svg>Trio</a>
+    <nav aria-label="On this page"><a href="#how">How it works</a><a href="#need">What you need</a><a href="#install">Install</a><a href="#questions">Questions</a></nav>
+    <a class="btn small only-win" href="https://github.com/memoriesrohit/trio/releases/latest/download/TrioSetup.exe">Download</a>
+    <button class="btn small only-else share" type="button">Send to my PC</button>
+  </div>
+</header>
+
+<main>
+<section class="hero">
+  <div class="wrap">
+    <div>
+      <h1><span class="l"><span style="--i:0"><b class="claude">Claude</b>,</span></span> <span class="l"><span style="--i:1"><b class="gpt">GPT</b></span></span> <span class="l"><span style="--i:2">and</span></span> <span class="l"><span style="--i:3"><b class="gemini">Gemini</b></span></span> <span class="l"><span style="--i:4">in</span></span> <span class="l"><span style="--i:5">one</span></span> <span class="l"><span style="--i:6">chat</span></span></h1>
+      <p class="lead">Trio is a free Windows app. Ask one of them or all three, let them share a job, or give them a goal and watch them build it, test it and check each other’s work.</p>
+      <div class="cta">
+        <a class="btn only-win" href="https://github.com/memoriesrohit/trio/releases/latest/download/TrioSetup.exe"><svg viewBox="0 0 24 24" aria-hidden="true"><g class="drop"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/></g><path d="M4 21h16"/></svg>Download for Windows</a>
+        <button class="btn only-else share" type="button">Send the link to my PC</button>
+        <a class="quiet only-else" href="https://github.com/memoriesrohit/trio/releases/latest/download/TrioSetup.exe">Download TrioSetup.exe</a>
+        <a class="quiet only-win" href="https://github.com/memoriesrohit/trio">See the code on GitHub</a>
+      </div>
+      <ul class="facts"><li>Free and open source</li><li>64-bit Windows 11</li><li><span id="size">37 MB</span></li><li>Version <span id="version">1.0.2</span></li></ul>
+    </div>
+    <div class="hero-sym">
+      <svg class="sym-big" viewBox="0 0 400 366" role="img" aria-label="Trio’s symbol: three circles that belong together. Claude plans, writes and codes. GPT finds the newest facts. Gemini searches and compares.">
+        <g class="orb"><circle cx="200" cy="110" r="104" style="fill:var(--claude)"/><g class="tag"><text class="n" x="200" y="92">Claude</text><text class="d" x="200" y="111">plans, writes, codes</text></g></g>
+        <g class="orb"><circle cx="117" cy="256" r="104" opacity=".9" style="fill:var(--gpt)"/><g class="tag"><text class="n" x="91" y="278">GPT</text><text class="d" x="91" y="297">finds new facts</text></g></g>
+        <g class="orb"><circle cx="283" cy="256" r="104" opacity=".9" style="fill:var(--gemini)"/><g class="tag"><text class="n" x="309" y="278">Gemini</text><text class="d" x="309" y="297">searches, compares</text></g></g>
+      </svg>
+    </div>
+  </div>
+</section>
+
+<section class="how" id="how">
+  <div class="wrap">
+    <div class="how-top rise">
+      <h2>Four ways to ask</h2>
+      <p class="lead">Pick one and watch. These are real answers from Trio, only shortened.</p>
+    </div>
+    <div class="how-grid">
+      <div class="modes" role="tablist" aria-label="Ways to ask">
+        <button role="tab" id="tab-one" aria-controls="demo" aria-selected="true" type="button"><svg viewBox="0 0 44 28" aria-hidden="true"><circle cx="8" cy="14" r="6"/><circle class="on gemini" cx="22" cy="14" r="6"/><circle cx="36" cy="14" r="6"/></svg><b>One</b><span>Pick who answers, or write @gemini in your message.</span></button>
+        <button role="tab" id="tab-all" aria-controls="demo" aria-selected="false" tabindex="-1" type="button"><svg viewBox="0 0 44 28" aria-hidden="true"><circle class="on claude" cx="8" cy="14" r="6"/><circle class="on gpt" style="--i:1" cx="22" cy="14" r="6"/><circle class="on gemini" style="--i:2" cx="36" cy="14" r="6"/></svg><b>All 3</b><span>Three answers side by side, so you can compare.</span></button>
+        <button role="tab" id="tab-split" aria-controls="demo" aria-selected="false" tabindex="-1" type="button"><svg viewBox="0 0 44 28" aria-hidden="true"><path d="M12 14 32 5M12 14h20M12 14l20 9"/><circle class="on claude" cx="8" cy="14" r="6"/><circle class="on gpt" style="--i:1" cx="36" cy="4.5" r="3.6"/><circle class="on gemini" style="--i:2" cx="36" cy="14" r="3.6"/><circle class="on claude" style="--i:3" cx="36" cy="23.5" r="3.6"/></svg><b>Split</b><span>One divides the job, the team does the parts, and the first one combines them.</span></button>
+        <button role="tab" id="tab-goal" aria-controls="demo" aria-selected="false" tabindex="-1" type="button"><svg viewBox="0 0 44 28" aria-hidden="true"><g class="turn"><circle cx="22" cy="14" r="10"/><circle class="on claude" cx="22" cy="4" r="3.6"/><circle class="on gpt" style="--i:1" cx="30.7" cy="19" r="3.6"/><circle class="on gemini" style="--i:2" cx="13.3" cy="19" r="3.6"/></g></svg><b>Goal</b><span>Say what you want built. One builds, Trio tests it, the others review it, until it works.</span></button>
+      </div>
+      <p class="mode-note" aria-hidden="true">Pick who answers, or write @gemini in your message.</p>
+      <div class="app" id="demo" role="tabpanel" aria-labelledby="tab-one">
+        <div class="app-top"><svg aria-hidden="true"><use href="#sym"/></svg><b>Trio</b><button type="button" id="play">Pause</button></div>
+        <div class="log" tabindex="0" role="region" aria-label="Example chat"><div class="log-in"></div></div>
+        <div class="composer" aria-hidden="true"><p></p><div><span class="pick"><span>One</span><span>All 3</span><span>Split</span><span>Goal</span></span><span class="go"><svg viewBox="0 0 24 24"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg></span></div></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="built" id="built">
+  <div class="wrap">
+    <div class="rise">
+      <h2>They built this.<br>Try it.</h2>
+      <blockquote>“Build a bill splitter for friends: add who paid what, see who owes whom. Amounts in ₹. One HTML file that also works on a phone.”</blockquote>
+      <dl>
+        <div><dt>Claude</dt><dd>Planned it, then built it.</dd></div>
+        <div><dt>Trio</dt><dd>Ran its checks and opened it after every change.</dd></div>
+        <div><dt>GPT</dt><dd>Found that typing 12,50 was saved as ₹1,250.</dd></div>
+        <div><dt>Claude</dt><dd>Fixed it.</dd></div>
+        <div><dt>Gemini</dt><dd>Read the code and the screenshot, and found nothing left to fix.</dd></div>
+      </dl>
+    </div>
+    <div class="frame rise" style="--i:1">
+      <p>The finished app, unchanged, with an example bill</p>
+      <iframe title="The bill splitter that Trio’s agents built" data-src="bill-splitter.html" loading="lazy"></iframe>
+    </div>
+  </div>
+</section>
+
+<section class="need" id="need">
+  <div class="wrap">
+    <div class="rise">
+      <h2>What do you have?</h2>
+      <p class="lead" style="margin-top:16px">Trio uses your own accounts. One is enough to start. Tap what you have and see what works.</p>
+    </div>
+    <div class="need-grid rise">
+      <form id="have">
+        <fieldset class="acc claude"><legend><i class="dot"></i>Claude</legend><div class="choice"><label><input type="radio" name="claude" value="none" checked>None</label><label><input type="radio" name="claude" value="free">Free</label><label><input type="radio" name="claude" value="paid">Paid</label></div></fieldset>
+        <fieldset class="acc gpt"><legend><i class="dot"></i>ChatGPT</legend><div class="choice"><label><input type="radio" name="gpt" value="none">None</label><label><input type="radio" name="gpt" value="free" checked>Free</label><label><input type="radio" name="gpt" value="paid">Paid</label></div></fieldset>
+        <fieldset class="acc gemini"><legend><i class="dot"></i>Google</legend><div class="choice"><label><input type="radio" name="gemini" value="none">None</label><label><input type="radio" name="gemini" value="free" checked>Free</label><label><input type="radio" name="gemini" value="paid">Paid</label></div></fieldset>
+      </form>
+      <div class="verdict">
+        <svg viewBox="5 6 54 51" aria-hidden="true"><circle class="claude no" cx="32" cy="21" r="15" style="fill:var(--claude)"/><circle class="gpt" cx="20" cy="42" r="15" style="fill:var(--gpt)"/><circle class="gemini" cx="44" cy="42" r="15" style="fill:var(--gemini)"/></svg>
+        <div role="status"><h3>GPT leads, Gemini helps</h3><p>All four ways to ask work. GPT plans and builds, Gemini takes parts and reviews.</p><p>Free accounts have a limit, and a big goal can use it up. Trio tells you, and you can go on when it’s back.</p></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="install" id="install">
+  <div class="wrap">
+    <h2 class="rise">Three steps to start</h2>
+    <ol class="steps">
+      <li class="rise"><div class="pic"><div class="file"><svg aria-hidden="true"><use href="#sym"/></svg><div><b>TrioSetup.exe</b><span>From GitHub, 37 MB</span></div></div></div>
+        <div><h3>Download and open it</h3><p>Windows may say it “protected your PC”, because Trio isn’t signed with a paid certificate. If you trust it, choose <strong>More info</strong>, then <strong>Run anyway</strong>. <a href="https://github.com/memoriesrohit/trio">All the code is public</a>.</p></div></li>
+      <li class="rise" style="--i:1"><div class="pic"><img src="install.png" width="690" height="354" alt="Trio’s installer: the symbol, the name and one Install button" loading="lazy"></div>
+        <div><h3>Press Install</h3><p>It needs no admin rights, and Trio opens when it’s done. You can remove it in Windows Settings like any other app.</p></div></li>
+      <li class="rise" style="--i:2"><div class="pic"><img src="agents.png" width="956" height="394" alt="Trio’s Agents window: Claude has an Install button, GPT a Sign in button, and Gemini is ready" loading="lazy"></div>
+        <div><h3>Sign in to what you have</h3><p>Trio installs the official Claude, GPT and Gemini programs for you. You sign in on their own pages in your browser, so Trio never sees your password.</p></div></li>
+    </ol>
+  </div>
+</section>
+
+<section class="questions" id="questions">
+  <div class="wrap ask-grid">
+    <h2 class="rise">Questions</h2>
+    <div class="rise">
+      <details><summary>Is it safe?</summary><p>Trio runs on your PC and starts the official programs of Anthropic, OpenAI and Google. A new command needs your OK before it runs. All the code is <a href="https://github.com/memoriesrohit/trio">public</a>, so anyone can check it.</p><p>In a project folder, the agents can change files. Gemini’s program isn’t limited to that folder, so keep a backup of anything important.</p></details>
+      <details><summary>What does it cost?</summary><p>Trio is free. You use your own Claude, ChatGPT and Google accounts, with the limits of your plans. ChatGPT works with a free account, and so does Google if it’s a personal one. Claude needs a paid plan that includes Claude Code, such as Pro.</p><p>Plans change, so look at the official pages: <a href="https://claude.com/pricing">Claude</a>, <a href="https://learn.chatgpt.com/docs/pricing">ChatGPT</a>, <a href="https://antigravity.google/pricing">Google</a>.</p></details>
+      <details><summary>Where do my chats go?</summary><p>They are saved only on your PC. What you write goes to the agents you ask, and nowhere else. If you speak instead of typing, Windows sends the sound to Microsoft.</p></details>
+      <details><summary>Does it work on a Mac or a phone?</summary><p>No, Trio is a Windows program, made for 64-bit Windows 11. Windows 10 should work too, but that hasn’t been tried yet.</p></details>
+      <details><summary>What happens when a limit runs out?</summary><p>Trio shows how much of each plan is left. If Claude can’t lead a job, GPT or Gemini takes over at the start. A goal that stops partway goes on with <strong>Keep going</strong> when the limit is back.</p></details>
+      <details><summary>Who makes Trio?</summary><p>Rohit Biradar, <a href="https://github.com/memoriesrohit">@memoriesrohit</a> on GitHub. It’s an independent project, not made or endorsed by Anthropic, OpenAI or Google.</p></details>
+    </div>
+  </div>
+</section>
+
+<section class="end">
+  <div class="wrap">
+    <h2 class="rise">Put all three in one chat</h2>
+    <div class="cta rise" style="--i:1">
+      <a class="btn only-win" href="https://github.com/memoriesrohit/trio/releases/latest/download/TrioSetup.exe"><svg viewBox="0 0 24 24" aria-hidden="true"><g class="drop"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/></g><path d="M4 21h16"/></svg>Download for Windows</a>
+      <button class="btn only-else share" type="button">Send the link to my PC</button>
+    </div>
+  </div>
+  <svg viewBox="0 0 1120 420" aria-hidden="true"><circle cx="330" cy="420" r="300" opacity=".9" style="fill:var(--gpt)"/><circle cx="560" cy="330" r="300" style="fill:var(--claude)"/><circle cx="790" cy="420" r="300" opacity=".9" style="fill:var(--gemini)"/></svg>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div>
+      <p>Made by Rohit Biradar. Free and open source under the <a href="https://github.com/memoriesrohit/trio/blob/main/LICENSE">MIT licence</a>.</p>
+      <p>Trio is an independent project. It isn’t made, supported or endorsed by Anthropic, OpenAI or Google. Claude, GPT and Gemini are their products, used through their official programs and under their terms.</p>
+    </div>
+    <nav aria-label="Links"><a href="https://github.com/memoriesrohit/trio">Code</a><a href="https://github.com/memoriesrohit/trio/releases">All versions</a><a href="https://github.com/memoriesrohit/trio/issues">Report a problem</a></nav>
+  </div>
+</footer>
+
+<script>
+const $ = (s, root = document) => root.querySelector(s), $$ = (s, root = document) => [...root.querySelectorAll(s)];
+const still = matchMedia('(prefers-reduced-motion: reduce)');
+
+// ---- Small things: the line under the bar, parts that come up, the link for the PC, the newest version
+addEventListener('scroll', () => $('.bar').classList.toggle('off', scrollY > 8), { passive: true });
+const seen = new IntersectionObserver((list) => { for (const e of list) if (e.isIntersecting) { e.target.classList.add('in'); seen.unobserve(e.target); } }, { rootMargin: '0px 0px -8% 0px' });
+$$('.rise').forEach((e) => seen.observe(e));
+
+for (const b of $$('.share')) b.onclick = async () => { // Trio is a Windows program, so a phone sends the link on
+  const url = 'https://memoriesrohit.github.io/trio/';
+  try {
+    if (navigator.share) return await navigator.share({ title: 'Trio', url });
+    await navigator.clipboard.writeText(url);
+    b.textContent = 'Link copied';
+  } catch (e) { if (e.name !== 'AbortError') prompt('Copy this link:', url); } // AbortError: closed without sharing
+};
+
+fetch('https://api.github.com/repos/memoriesrohit/trio/releases/latest').then((r) => (r.ok ? r.json() : Promise.reject())).then((r) => {
+  $('#version').textContent = r.tag_name.replace('v', '');
+  $('#size').textContent = `${Math.round(r.assets.find((a) => a.name === 'TrioSetup.exe').size / 2 ** 20)} MB`;
+}).catch(() => {}); // the text that is already there will do
+
+// ---- The symbol: three circles on springs. They come together when the page opens, lean towards the pointer, and part for a moment when pressed.
+const big = $('.sym-big'), orbs = $$('.orb', big).map((g, i) => ({ g, pull: [30, 18, 42][i], out: [[0, -1], [-0.87, 0.5], [0.87, 0.5]][i], x: 0, y: 0, vx: 0, vy: 0, tx: 0, ty: 0 }));
+let last = 0, frame = 0;
+function spring(now) {
+  for (let n = Math.min(6, Math.max(1, Math.round((now - last) / 8))); n--;) for (const o of orbs) { // 8 ms a step, whatever the screen's speed
+    o.x += o.vx = (o.vx + (o.tx - o.x) * 0.012) * 0.895;
+    o.y += o.vy = (o.vy + (o.ty - o.y) * 0.012) * 0.895;
+  }
+  for (const o of orbs) o.g.setAttribute('transform', `translate(${o.x.toFixed(2)} ${o.y.toFixed(2)})`);
+  last = now;
+  frame = orbs.some((o) => Math.hypot(o.vx, o.vy) + Math.hypot(o.tx - o.x, o.ty - o.y) > 0.05) ? requestAnimationFrame(spring) : 0;
+}
+function wake() {
+  if (frame || still.matches) return;
+  last = performance.now();
+  frame = requestAnimationFrame(spring);
+}
+if (!still.matches) {
+  for (const o of orbs) { o.x = o.out[0] * 170; o.y = o.out[1] * 170; }
+  spring(last = performance.now());
+  $('.hero').addEventListener('pointermove', (e) => {
+    if (e.pointerType !== 'mouse') return;
+    const box = big.getBoundingClientRect();
+    for (const o of orbs) { o.tx = ((e.clientX - box.x - box.width / 2) / innerWidth) * o.pull; o.ty = ((e.clientY - box.y - box.height / 2) / innerHeight) * o.pull; }
+    wake();
+  });
+  $('.hero').addEventListener('pointerleave', () => { for (const o of orbs) o.tx = o.ty = 0; wake(); });
+  big.addEventListener('pointerdown', () => { for (const o of orbs) { o.vx += o.out[0] * 15; o.vy += o.out[1] * 15; } wake(); });
+}
+
+// ---- The demo. Every step waits on an animation of the window, so pausing or dropping the window's animations pauses or drops the whole scene.
+const app = $('#demo'), log = $('.log'), list = $('.log-in'), typed = $('.composer p'), go = $('.go'), play = $('#play'), tabs = $$('.modes button');
+const ORDER = ['one', 'all', 'split', 'goal'], NAMES = { claude: 'Claude', gpt: 'GPT', gemini: 'Gemini' };
+let now = '', fast = false, picked = false, held = false, over = false;
+
+const moving = () => app.getAnimations({ subtree: true });
+const wait = (ms) => (fast ? Promise.resolve() : app.animate(null, ms).finished);
+const el = (html) => { const t = document.createElement('template'); t.innerHTML = html; return t.content.firstElementChild; };
+const down = () => log.scrollTo({ top: log.scrollHeight, behavior: fast ? 'auto' : 'smooth' });
+const show = (node, to = list) => { to.append(node); down(); return node; };
+
+async function ask(text) {
+  for (let i = 0; i < text.length && !fast; i += 2) { typed.textContent = text.slice(0, i); await wait(20); }
+  typed.textContent = text;
+  await wait(500);
+  go.classList.add('down');
+  await wait(140);
+  go.classList.remove('down');
+  typed.textContent = '';
+  show(el('<p class="you"></p>')).textContent = text;
+  await wait(250);
+}
+
+const card = (agent, what, model) => el(`<article class="card wait ${agent}"><header><i class="dot"></i><b>${NAMES[agent]}</b><span>${what}</span><span>${model}</span></header><div></div></article>`);
+function row(...cards) {
+  const r = el(`<div class="row${cards.length > 1 ? ' three' : ''}"></div>`);
+  r.append(...cards);
+  show(r);
+  return cards;
+}
+
+const agentOf = (e) => Object.keys(NAMES).find((a) => e.closest(`.${a}`));
+
+// A dot travels from where the work comes from to each agent that takes it on
+async function hand(cards, from = [go]) {
+  await wait(380); // the chat has scrolled by then
+  const box = app.getBoundingClientRect(), at = (e) => { const r = e.getBoundingClientRect(); return `${r.x + r.width / 2 - box.x}px ${r.y + r.height / 2 - box.y}px`; };
+  const trips = from.length > cards.length ? from.map((f) => [f, cards[0], agentOf(f)]) : cards.map((c, i) => [from[i] || from[0], c, agentOf(c)]);
+  if (!fast) await Promise.all(trips.map(async ([a, c, agent], i) => {
+    await wait(i * 90 + 1);
+    const dot = el(`<i class="dot fly ${agent}"></i>`);
+    app.append(dot);
+    await dot.animate([{ translate: at(a) }, { translate: at($('.dot', c)) }], { duration: 580, easing: 'cubic-bezier(.45,0,.15,1)' }).finished;
+    dot.remove();
+    c.classList.replace('wait', 'busy');
+  }));
+  for (const c of cards) c.classList.replace('wait', 'busy');
+}
+
+// The whole answer is there at once, so nothing jumps; its words appear one after another
+async function say(c, html) {
+  const body = $(':scope > div', c);
+  body.innerHTML = html;
+  c.classList.remove('wait', 'busy');
+  let i = 0;
+  if (!fast) for (const t of $$('*', body).concat(body).flatMap((e) => [...e.childNodes].filter((n) => n.nodeType === 3 && n.data.trim())).sort((a, b) => (a.compareDocumentPosition(b) & 4 ? -1 : 1)))
+    t.replaceWith(...t.data.split(/(\s+)/).map((w) => { if (!w.trim()) return w; const s = el('<span class="w"></span>'); s.textContent = w; s.style.setProperty('--i', i++); return s; }));
+  down();
+  await wait(i * 22 + 400);
+}
+
+const SCENES = {
+  async one() {
+    await ask('@gemini What should I check before I buy a used laptop? Four short points.');
+    const [g] = row(card('gemini', '', 'Gemini Helium'));
+    await hand([g]);
+    await wait(900);
+    await say(g, `<ol><li><strong>Battery health</strong> – Check its cycle count and remaining capacity.</li>
+      <li><strong>Screen, keyboard, and ports</strong> – Look for dead pixels, backlight bleed, or cracks; test every key and the trackpad.</li>
+      <li><strong>Specs and stress test</strong> – Confirm the CPU, RAM, and storage match the listing, and listen for loud fan noise.</li>
+      <li><strong>Account locks and warranty</strong> – Make sure it isn’t tied to the seller’s Apple ID or Microsoft account.</li></ol>`);
+  },
+  async all() {
+    await ask('Should I learn Python or JavaScript first? Answer in two sentences.');
+    const [c, g, m] = row(card('claude', '', 'Sonnet 5.6'), card('gpt', '', 'GPT-6.2 Sol'), card('gemini', '', 'Gemini Helium'));
+    await hand([c, g, m]);
+    await wait(700);
+    await Promise.all([
+      say(c, '<p>Learn Python first if you’re new to programming or interested in data, AI or automation. Choose JavaScript instead if your main goal is building websites or interactive web apps, since it’s the language browsers run.</p>'),
+      wait(450).then(() => say(m, '<p>Learn <strong>Python</strong> first if you are interested in data science, AI, automation, or want a gentler introduction. Learn <strong>JavaScript</strong> first if your main goal is building interactive websites and web apps.</p>')),
+      wait(900).then(() => say(g, '<p>Start with Python if you’re unsure what you want to build or you’re interested in automation or data analysis. Start with JavaScript if your main goal is to build interactive websites.</p>')),
+    ]);
+  },
+  async split() {
+    await ask('I have a frontend developer interview in 7 days. What do companies ask now, what are the best free ways to practise, and what should I do each day?');
+    const [plan] = row(card('claude', 'divides the job', 'Sonnet 5.6'));
+    await hand([plan]);
+    await wait(700);
+    await say(plan, `<ul class="parts"><li class="gpt"><i class="dot"></i><span>Research what companies currently ask in frontend developer interviews</span></li>
+      <li class="gemini"><i class="dot"></i><span>Find the best free ways to practise</span></li><li class="claude"><i class="dot"></i><span>Write a day-by-day 7-day preparation plan</span></li></ul>`);
+    const [g, m, c] = row(card('gpt', '', 'GPT-6.3 Astra'), card('gemini', '', 'Gemini Helium'), card('claude', '', 'Sonnet 5.6'));
+    await hand([g, m, c], $$('.parts .dot', plan));
+    await wait(800);
+    await Promise.all([ // in the order they really finished
+      say(c, '<p>Day 1: Baseline and JavaScript core. Day 2: Async JavaScript and the browser. Day 3: HTML, CSS and accessibility …</p>'),
+      wait(1100).then(() => say(m, '<p>The highest-return free resources are <strong>zero-setup, high-signal, and frontend-specific</strong> …</p>')),
+      wait(2000).then(() => say(g, '<p>The biggest priorities are <strong>JavaScript fundamentals, practical UI development, React/TypeScript, debugging</strong> …</p>')),
+    ]);
+    const [end] = row(card('claude', 'combines it all', 'Sonnet 5.6'));
+    await hand([end], [g, m, c].map((x) => $('.dot', x)));
+    await wait(700);
+    await say(end, `<p>Focus on <strong>JavaScript, React, building small UI components under a timer, and explaining your projects</strong>.</p>
+      <ul><li>What companies ask, area by area</li><li>Best free practice, ranked</li><li>Daily plan, with a check for each day</li></ul>`);
+  },
+  async goal() {
+    await ask('Build a bill splitter for friends: add who paid what, see who owes whom. Amounts in ₹. One HTML file that also works on a phone.');
+    const [plan] = row(card('claude', 'plans it', 'Opus 5.6'));
+    await hand([plan]);
+    await wait(700);
+    await say(plan, '<p>You add friends and who paid for what, and it works out the fewest simple payments needed to settle up.</p>');
+    const ok = show(el('<div class="ask">May Trio run these? <code>node check.js</code> <code>node server.js</code><button type="button" tabindex="-1">Approve and start</button></div>'));
+    await wait(1300);
+    $('button', ok).classList.add('down');
+    await wait(160);
+    ok.classList.add('ok');
+    ok.innerHTML = 'Approved: <code>node check.js</code> <code>node server.js</code>';
+    const loop = show(el('<div class="loop"><h4>Working<span></span></h4><ol><li><i></i>Build</li><li><i></i>Test</li><li><i></i>Review</li></ol></div>')), [build, test, review] = $$('li', loop);
+    const step = async (li, who, text, ms, end = 'done') => { li.className = `now ${who}`; $('h4 span', loop).textContent = text; await wait(ms); li.className = end; };
+    const note = (html) => { $('p', loop)?.remove(); show(el(`<p>${html}</p>`), loop); };
+    await step(build, 'claude', 'Claude is building', 1700);
+    await step(test, '', 'Trio is running and testing it', 1400);
+    await step(review, 'gpt', 'GPT and Gemini are reviewing it', 1600, 'bad');
+    note('<b>GPT:</b> The amount field can silently overcharge by 100×. I reproduced 12,50 being saved as ₹1,250.');
+    await wait(3400);
+    for (const li of [build, test, review]) li.className = '';
+    await step(build, 'claude', 'Claude is fixing problems', 1500);
+    note('<b>Claude:</b> Commas in amounts are now read safely (12,50 is ₹12.50, and unclear input is rejected).');
+    await wait(1500);
+    await step(test, '', 'Trio is running and testing it', 1300);
+    await step(review, 'gpt', 'GPT is reviewing it', 1400);
+    loop.classList.add('won');
+    $('h4', loop).textContent = 'Goal reached';
+    note('It runs, passes its checks, and Gemini and GPT found nothing left to fix. <a href="#built">Try it yourself</a>');
+  },
+};
+
+const label = () => { play.textContent = over ? 'Replay' : held ? 'Play' : 'Pause'; log.classList.toggle('open', over || held); };
+async function start(name) {
+  for (const a of moving()) a.cancel(); // drops the scene that was playing: its wait ends with an AbortError
+  for (const f of $$('.fly', app)) f.remove();
+  list.replaceChildren();
+  typed.textContent = '';
+  go.classList.remove('down');
+  now = name;
+  held = over = false;
+  fast = still.matches;
+  app.classList.toggle('still', fast);
+  play.hidden = fast;
+  tabs.forEach((t, i) => {
+    const on = ORDER[i] === name;
+    t.setAttribute('aria-selected', on);
+    t.tabIndex = on ? 0 : -1;
+    $$('.pick span')[i].classList.toggle('on', on);
+    if (on) { $('.mode-note').textContent = $('span', t).textContent; app.setAttribute('aria-labelledby', t.id); }
+  });
+  label();
+  try {
+    await SCENES[name]();
+    if (picked || fast) { over = true; return label(); }
+    await wait(4500);
+    start(ORDER[(ORDER.indexOf(name) + 1) % ORDER.length]);
+  } catch (e) { if (e.name !== 'AbortError') throw e; }
+}
+const hold = (on) => { for (const a of moving()) if (a.playState === (on ? 'running' : 'paused')) on ? a.pause() : a.play(); };
+play.onclick = () => {
+  if (over) return start(now);
+  held = !held;
+  hold(held);
+  label();
+};
+tabs.forEach((t, i) => {
+  t.onclick = () => { picked = true; start(ORDER[i]); };
+  t.onkeydown = (e) => {
+    const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+    if (!by) return;
+    e.preventDefault();
+    const next = tabs[(i + by + tabs.length) % tabs.length];
+    next.focus();
+    next.click();
+  };
+});
+new IntersectionObserver(([e]) => { if (now && !held && !over) hold(!e.isIntersecting); }).observe(app); // waits while it is off the screen
+new IntersectionObserver(([e], me) => { // starts once the message box, where it begins, is on the screen
+  if (e.intersectionRatio < 0.3) return;
+  me.disconnect();
+  if (!now) start('one');
+}, { threshold: 0.3 }).observe($('.composer'));
+
+// ---- The finished app, with an example bill in it unless the visitor already has their own there
+const frameEl = $('.frame iframe');
+new IntersectionObserver(([e], me) => {
+  if (!e.isIntersecting) return;
+  me.disconnect();
+  try {
+    localStorage['billSplitter.v1'] ??= JSON.stringify({ friends: [{ id: 1, name: 'Asha' }, { id: 2, name: 'Ravi' }, { id: 3, name: 'Meera' }], expenses: [{ id: 4, what: 'Dinner', paise: 186000, paidBy: 1, sharers: [1, 2, 3] }, { id: 5, what: 'Cab', paise: 42000, paidBy: 2, sharers: [1, 2, 3] }], nextId: 6 });
+  } catch { /* storage is blocked, so it starts empty */ }
+  frameEl.src = frameEl.dataset.src;
+}, { rootMargin: '600px' }).observe(frameEl);
+
+// ---- Which accounts are enough. The same rules as in the app: Claude leads, then GPT, then Gemini.
+const have = $('#have');
+have.onchange = () => {
+  const h = Object.fromEntries(new FormData(have)), can = Object.keys(NAMES).filter((a) => (a === 'claude' ? h[a] === 'paid' : h[a] !== 'none')), [first, second] = can.map((a) => NAMES[a]);
+  for (const a in NAMES) $(`.verdict circle.${a}`).classList.toggle('no', !can.includes(a));
+  const [title, ...lines] = [
+    ['Add one account first', 'Trio needs at least one. A free ChatGPT or Google account is enough to start.'],
+    [`${first} works alone`, 'It answers, divides a job into parts and builds goals by itself. Nobody else checks its work, so a second account helps, even a free one.'],
+    [`${first} leads, ${second} helps`, `All four ways to ask work. ${first} plans and builds, ${second} takes parts and reviews.`],
+    ['The whole team', 'Claude plans and builds. GPT and Gemini look things up, take parts and review.'],
+  ][can.length];
+  if (h.claude === 'free') lines.push('Claude can’t join yet: its free plan doesn’t include Claude Code, which Trio uses.');
+  if (can.some((a) => h[a] === 'free')) lines.push('Free accounts have a limit, and a big goal can use it up. Trio tells you, and you can go on when it’s back.');
+  $('.verdict [role=status]').replaceChildren(...[title, ...lines].map((t, i) => { const e = document.createElement(i ? 'p' : 'h3'); e.textContent = t; return e; }));
+};
+have.onchange(); // a browser may bring back what was chosen before
+</script>
+</body>
+</html>

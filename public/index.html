@@ -414,8 +414,8 @@ dialog form{display:flex;justify-content:flex-end}
       <div class="switch" id="mode" role="radiogroup" aria-label="Who answers">
         <label title="One agent answers. Tip: @gemini or @gpt in your message picks for you."><input type="radio" name="mode" value="one" checked>One</label>
         <label title="All three answer side by side"><input type="radio" name="mode" value="all">All 3</label>
-        <label title="Claude plans, the team works the parts, Claude combines them"><input type="radio" name="mode" value="split">Split</label>
-        <label title="Give one goal. Claude builds it, Trio runs and tests it, GPT and Gemini review it, until it works."><input type="radio" name="mode" value="goal">Goal</label>
+        <label title="One agent plans, the team works the parts, then it combines them. Claude leads, or GPT or Gemini if Claude can't."><input type="radio" name="mode" value="split">Split</label>
+        <label title="Give one goal. One agent builds it, Trio runs and tests it, the others review it, until it works. Claude leads, or GPT or Gemini if Claude can't."><input type="radio" name="mode" value="goal">Goal</label>
       </div>
       <div id="agents"><div class="switch" role="radiogroup" aria-label="Agent">
         <label class="claude"><input type="radio" name="agent" value="claude" checked>Claude</label>
@@ -483,6 +483,7 @@ dialog form{display:flex;justify-content:flex-end}
 <dialog id="setup" aria-labelledby="agentsTitle">
   <h2 id="agentsTitle">Your agents</h2>
   <p>Trio works through the official Claude, ChatGPT and Gemini apps on this PC, each signed in with your own account and using your own plan. Sign-in happens in your browser: Trio never sees your passwords.</p>
+  <p>One agent is enough. GPT and Gemini work with a free account, up to its limit. Claude needs a paid plan, such as Pro.</p>
   <ul id="agentList" class="agent-list"></ul>
   <div class="agents-bar"><p id="agentsMsg" role="status"></p><button id="agentsCheck" class="btn sm" type="button" data-i="check">Check again</button><form method="dialog"><button class="btn sm" data-i="x">Close</button></form></div>
 </dialog>
@@ -716,11 +717,11 @@ function rowFor(m) {
 }
 function place(m) {
   log.querySelector('.hero')?.remove();
-  const card = el(m.role === 'user' ? 'div' : 'article', '', m.role === 'user' ? 'you' : `card ${m.agent}`);
+  const card = el(m.role === 'user' ? 'div' : 'article', '', m.role === 'user' ? 'you' : 'card');
   if (live) card.classList.add('in');
   card.innerHTML = m.role === 'user'
     ? '<div class="bubble"></div><div class="pics mine"></div><div class="files"></div>'
-    : `<header><span class="gem sm">${ico(m.agent)}</span><b class="who"></b><span class="what"></span><span class="tok"></span><span class="st"></span></header><div class="think"></div><div class="plan-box"></div><div class="pics"></div><div class="body md"></div><div class="act"></div><div class="err"></div><div class="checks-box"></div><div class="changes-box"></div><div class="ok-box"></div><div class="goal-box"></div><footer></footer>`;
+    : `<header><span class="gem sm"></span><b class="who"></b><span class="what"></span><span class="tok"></span><span class="st"></span></header><div class="think"></div><div class="plan-box"></div><div class="pics"></div><div class="body md"></div><div class="act"></div><div class="err"></div><div class="checks-box"></div><div class="changes-box"></div><div class="ok-box"></div><div class="goal-box"></div><footer></footer>`;
   rowFor(m).append(card);
   cards.set(m.id, card);
   paint(m);
@@ -739,6 +740,11 @@ function paint(m) {
   const running = m.status === 'running';
   card.classList.toggle('running', running);
   card.setAttribute('aria-busy', running);
+  if (card.dataset.agent !== m.agent) { // a plan can pass to another agent
+    card.classList.remove(card.dataset.agent);
+    card.classList.add(card.dataset.agent = m.agent);
+    q('.gem').innerHTML = ico(m.agent);
+  }
   q('.who').textContent = NAMES[m.agent];
   q('.what').textContent = [KINDS[m.kind], m.task].filter(Boolean).join(': ');
   const u = m.usage, tok = q('.tok');
@@ -767,7 +773,7 @@ function paint(m) {
   if (m.goal) q('.goal-box').replaceChildren(...goalBox(m));
   const others = Object.keys(NAMES).filter((a) => a !== m.agent), again = (agent, text) => button(text, () => act('/retry', { messageId: m.id, agent, speed: radio('speed') }), 'btn sm act-btn', agent === m.agent ? 'redo' : agent);
   q('footer').replaceChildren(...(
-    ['error', 'stopped'].includes(m.status) && ['answer', 'goal'].includes(m.kind)
+    ['error', 'stopped'].includes(m.status) && ['answer', 'plan', 'goal'].includes(m.kind)
       ? [...(['signin', 'missing'].includes(m.problem) ? [button('Open Agents', () => $('agentsBtn').click(), 'btn sm', 'users')] : []), again(m.agent, 'Try again'), ...(m.kind === 'answer' ? others.filter((a) => !S.messages.some((x) => x.group === m.group && x.agent === a)).map((a) => again(a, `Ask ${NAMES[a]} instead`)) : [])]
     : m.status === 'done' && !m.text && m.kind === 'answer' && m.files?.length ? [again(m.agent, 'Try again')] // only a picture
     : m.status === 'done' && m.text && !['plan', 'goal'].includes(m.kind)
@@ -1242,6 +1248,8 @@ async function checkAgents(auto) {
   }));
   if (!auto && all.some((a) => a.signedIn)) showLimits();
   agentsMissing = all.filter((a) => !a.signedIn).map((a) => a.agent).join();
+  const ready = all.filter((a) => a.signedIn).map((a) => a.agent);
+  if (ready.length && !ready.includes(radio('agent'))) setRadio('agent', ready[0]); // someone without Claude shouldn't start with Claude picked
   if (auto && agentsMissing && localStorage.getItem('trio-agents-closed') !== agentsMissing) $('setup').showModal();
 }
 const readyText = (n) => (n ? `Ready · ${kilo(n)} tokens in Trio today` : 'Ready');
