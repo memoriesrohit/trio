@@ -8,7 +8,10 @@ import os from 'node:os';
 import path from 'node:path';
 
 async function start(t, env = {}) {
-  const port = 4600 + Math.floor(Math.random() * 300), home = fs.mkdtempSync(path.join(os.tmpdir(), 'trio-modes-'));
+  const probe = http.createServer().listen(0, '127.0.0.1'); // Windows picks a free port, so test runs side by side never clash
+  await new Promise((ok) => probe.on('listening', ok));
+  const { port } = probe.address(), home = fs.mkdtempSync(path.join(os.tmpdir(), 'trio-modes-'));
+  probe.close();
   const p = spawn(process.execPath, ['server.js'], { cwd: import.meta.dirname, env: { ...process.env, USERPROFILE: home, HOME: home, PORT: String(port), TRIO_DATA: path.join(home, 'sessions'), TRIO_APP: '', TRIO_CLI: path.join(import.meta.dirname, 'fake-agents.js'), ...env } });
   let log = '';
   p.stderr.on('data', (d) => (log += d));
@@ -16,14 +19,14 @@ async function start(t, env = {}) {
   const base = `http://127.0.0.1:${port}`, token = (await (await fetch(base)).text()).match(/const TOKEN = '(\w+)'/)[1];
   const api = (u, body) => fetch(`${base}/api/${u}`, { method: body ? 'POST' : 'GET', headers: { 'x-token': token }, body: body && JSON.stringify(body) }).then((r) => r.json());
   t.after(async () => { // stop what the goal started first, or its folder can't be removed
-    for (const c of await api('sessions')) await api(`sessions/${c.id}/runstop`, {});
+    for (const c of await api('sessions').catch(() => [])) await api(`sessions/${c.id}/runstop`, {}); // a test may have closed Trio already
     await new Promise((r) => setTimeout(r, 700));
     p.kill();
     fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   });
   const idle = async (id) => { for (;;) { const s = await api(`sessions/${id}`); if (!s.busy) return s; await new Promise((r) => setTimeout(r, 60)); } };
   const chat = async (text, o = {}) => { const { id } = o.id ? o : await api('sessions', {}); const r = await api(`sessions/${id}/send`, { text, mode: 'one', agent: 'claude', speed: 'auto', ...o }); assert.ok(r.ok, r.error); return idle(id); };
-  return { api, chat, idle, home };
+  return { api, chat, idle, home, base, token, p };
 }
 const last = (s) => s.messages.at(-1);
 
@@ -175,6 +178,22 @@ test('lead: without Claude, GPT builds the goal and Gemini reviews it', async (t
   s = await idle(s.id);
   assert.match(s.messages.find((m) => m.goal).goal.step, /^It runs, passes its checks, and Gemini found nothing left to fix\.$/);
   assert.deepEqual(cards(s).slice(1), ['gpt build done', 'gpt build done', 'gemini review done'], 'Claude is not asked for a review it cannot give');
+});
+
+test('quit: closing the window also stops the app it runs', { timeout: 20e3 }, async (t) => {
+  const { api, home, base, token, p } = await start(t, { TRIO_APP: '1', TRIO_REST: '2000' });
+  const { id } = await api('sessions', {}), dir = path.join(home, 'app');
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, 'app.cjs'), "require('fs').writeFileSync('pid', String(process.pid)); setTimeout(() => {}, 8e3)"); // ends by itself, should Trio not do it
+  const page = http.get(`${base}/api/sessions/${id}/events?token=${token}`);
+  await new Promise((ok) => page.on('response', ok));
+  await api(`sessions/${id}/settings`, { workspace: dir });
+  await api(`sessions/${id}/run`, { cmd: 'node app.cjs' });
+  let app = 0;
+  while (!app) { await new Promise((r) => setTimeout(r, 50)); try { app = Number(fs.readFileSync(path.join(dir, 'pid'), 'utf8')); } catch { /* not started yet */ } }
+  page.destroy();
+  await new Promise((ok) => p.on('exit', ok));
+  assert.throws(() => process.kill(app, 0), { code: 'ESRCH' }, 'the app is still running');
 });
 
 test('update notice: a newer release is offered, and GitHub is not asked on every visit', async (t) => {

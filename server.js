@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
-import { spawn, execFile } from 'node:child_process';
+import { spawn, spawnSync, execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import * as L from './lib.js';
 
@@ -345,10 +345,10 @@ function callOnce(s, agent, prompt, { args, cwd, on = () => {}, procs = s.rt.pro
   });
 }
 
-function stop(p, why) {
+function stop(p, why, wait) {
   if (p.why || !p.pid || p.exitCode !== null) return;
   p.why = why;
-  if (process.platform === 'win32') spawn('taskkill', ['/pid', String(p.pid), '/T', '/F'], { windowsHide: true }); // the whole tree: the CLIs start helpers
+  if (process.platform === 'win32') (wait ? spawnSync : spawn)('taskkill', ['/pid', String(p.pid), '/T', '/F'], { windowsHide: true }); // the whole tree: the CLIs start helpers
   else p.kill();
 }
 
@@ -889,15 +889,15 @@ function events(s, req, res) {
 }
 
 // App mode (started by the Trio shortcut): quit 30 s after the last window closes, unless an agent is still working
+const REST = Number(process.env.TRIO_REST) || 30e3; // tests shorten it
 let windows = 0, idle = null;
 function watch(change) {
   windows += change;
   clearTimeout(idle);
   if (process.env.TRIO_APP && !windows) idle = setTimeout(() => {
     if ([...sessions.values()].some((x) => x.rt?.busy)) return watch(0);
-    for (const x of sessions.values()) if (x.rt?.run) stopRun(x);
-    process.emit('SIGTERM');
-  }, 30000);
+    process.emit('SIGTERM'); // stops the apps in the Run panel too
+  }, REST);
 }
 
 // Pinned chats first, then newest. With q: chats whose title or messages contain it, with the matching bit.
@@ -1063,7 +1063,7 @@ const server = http.createServer((req, res) =>
     if (!res.headersSent) reply(res, e.status || 500, { error: e.message });
   }),
 );
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { for (const p of running) stop(p, 'Stopped.'); process.exit(0); });
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { for (const p of running) stop(p, 'Stopped.', true); process.exit(0); }); // wait for each stop: Windows ends taskkill together with Trio
 load();
 server.listen(PORT, '127.0.0.1', () => { console.log(`Trio is running. Open http://127.0.0.1:${PORT}`); watch(0); });
 setTimeout(() => refreshModels().then(() => refreshLimits()), 3000).unref(); // after the window is up, so it opens fast
