@@ -1,6 +1,7 @@
 // Every mode end to end, with fake-agents.js standing in for the three programs: free, fast and the same every time.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -130,4 +131,16 @@ test('goal: builds, fixes what the check and the review find, and stops when it 
   assert.ok(s.messages.every((m) => m.kind === 'goal' || !m.approvals), 'after the first OK nothing asks again');
   assert.deepEqual([s.run.running, /^http:\/\/127\.0\.0\.1:\d+/.test(s.run.url)], [true, true], 'the finished app is left running');
   assert.deepEqual([...new Set(builds.map((m) => m.model))], ['Sonnet 5.6']);
+});
+
+test('update notice: a newer release is offered, and GitHub is not asked on every visit', async (t) => {
+  let asked = 0;
+  const github = http.createServer((q, r) => { asked++; r.end('{"tag_name":"v99.0.0"}'); });
+  await new Promise((ok) => github.listen(0, '127.0.0.1', ok));
+  t.after(() => github.close());
+  const { api } = await start(t, { TRIO_RELEASE: `http://127.0.0.1:${github.address().port}` });
+  assert.deepEqual([await api('update'), await api('update'), asked], [{ version: '99.0.0' }, { version: '99.0.0' }, 1]);
+
+  const offline = await start(t, { TRIO_RELEASE: 'http://127.0.0.1:1' });
+  assert.deepEqual(await offline.api('update'), { version: '' });
 });

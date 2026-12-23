@@ -14,7 +14,6 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: System.Reflection.AssemblyTitle("Trio")]
 [assembly: System.Reflection.AssemblyProduct("Trio")]
-[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
 
 class Trio : Form {
   static readonly string Port = Environment.GetEnvironmentVariable("PORT") ?? "4317";

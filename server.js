@@ -13,6 +13,7 @@ import * as L from './lib.js';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const DATA = process.env.TRIO_DATA || path.join(ROOT, 'data', 'sessions'); // tests point this at a temp folder
 const PORT = Number(process.env.PORT) || 4317;
+const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
 const TOKEN = crypto.randomBytes(24).toString('hex'); // every API call must carry it; only the page served here knows it
 const PATHS = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
 const NPM = [path.join(process.env.APPDATA || '', 'npm'), ...PATHS].map((d) => path.join(d, 'node_modules')); // npm's global folder sits on PATH (nvm, custom prefixes)
@@ -105,7 +106,7 @@ async function refreshModels() {
 // How much of each plan is left. The programs tell without using any of it: Claude's /usage is a command, not a question.
 const LIMITS = {
   claude: async () => { const o = await output('claude', ['-p', '--output-format', 'json', '--safe-mode', '--no-session-persistence', '--model', 'claude-haiku-5-5', '--tools', ''], { input: '/usage' }); return L.claudeLimits(JSON.parse(o.slice(o.indexOf('{')) || '{}').result); },
-  gpt: async () => L.gptLimits(await output('gpt', ['app-server'], { until: /"id":2\b/, input: [{ id: 1, method: 'initialize', params: { clientInfo: { name: 'trio', title: 'Trio', version: '1.0.0' } } }, { method: 'initialized' }, { id: 2, method: 'account/rateLimits/read' }].map((x) => JSON.stringify(x) + '\n').join('') })),
+  gpt: async () => L.gptLimits(await output('gpt', ['app-server'], { until: /"id":2\b/, input: [{ id: 1, method: 'initialize', params: { clientInfo: { name: 'trio', title: 'Trio', version: VERSION } } }, { method: 'initialized' }, { id: 2, method: 'account/rateLimits/read' }].map((x) => JSON.stringify(x) + '\n').join('') })),
   gemini: async () => L.geminiLimits(await output('gemini', ['usage'])),
 };
 const limits = {};
@@ -123,6 +124,17 @@ function refreshLimits(maxAge = 5 * 60e3) {
 // The tightest of an agent's limits, in percent. One that has refilled since we asked counts as full; unknown counts as full too.
 const left = (agent) => Math.min(100, ...(limits[agent] || []).filter((l) => !l.at || l.at > Date.now()).map((l) => l.left));
 const LOW = 10;
+
+// The number of a newer Trio on GitHub, or ''. Asked at most every 6 hours; offline just means no notice.
+const RELEASE = process.env.TRIO_RELEASE || 'https://api.github.com/repos/memoriesrohit/trio/releases/latest'; // tests point this at a stand-in
+let released = '', releaseAt = 0;
+async function newerTrio() {
+  if (Date.now() - releaseAt > 6 * 3600e3) {
+    releaseAt = Date.now();
+    try { released = (await (await fetch(RELEASE, { signal: AbortSignal.timeout(10e3) })).json()).tag_name || released; } catch { /* next time */ }
+  }
+  return L.newer(released, VERSION);
+}
 
 const modelArgs = (agent, m, effort) => agent === 'gpt' ? ['-m', m.id, '-c', `model_reasoning_effort=${effort}`]
   : agent === 'claude' ? ['--model', m.id, '--effort', effort]
@@ -901,6 +913,7 @@ async function handle(req, res) {
     return reply(res, 200, Object.keys(L.AGENTS).map((a) => ({ agent: a, name: L.AGENTS[a], choice: MODELS[a].some((m) => m.id === choices[a]) ? choices[a] : '',
       auto: [...new Set(L.LEVELS.map((l) => L.modelFor(MODELS[a], l).name))], models: MODELS[a].map((m) => ({ id: m.id, name: m.name, tier: m.tier })) })));
   }
+  if (api === 'api' && kind === 'update' && req.method === 'GET') return reply(res, 200, { version: await newerTrio() });
   if (api !== 'api' || kind !== 'sessions') return reply(res, 404, { error: 'Not found.' });
   if (!id && req.method === 'GET') return reply(res, 200, chatList(url.searchParams.get('q')));
   if (!id && req.method === 'POST') return reply(res, 200, { id: create().id });

@@ -15,7 +15,6 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Trio Setup")]
 [assembly: AssemblyProduct("Trio")]
-[assembly: AssemblyVersion("1.0.0.0")]
 
 class Setup : Form {
   const string Key = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Trio"; // the list in Windows Settings > Apps

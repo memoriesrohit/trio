@@ -391,6 +391,12 @@ export function modelFor(models, level) {
 // Errors where a smaller model may still work: not on this plan, out of its limit, or overloaded
 export const modelProblem = (error = '') => /\bmodel\b|usage limit|rate limit|limit reached|hit your|out of .*credits|quota|capacity|overloaded/i.test(error);
 
+// A release's tag ("v1.0.10") against this copy's version ("1.0.9"): its number if it is newer, else ''
+export function newer(tag, mine) {
+  const v = /^v?(\d+\.\d+\.\d+)$/.exec(tag)?.[1];
+  return v && v.localeCompare(mine, 'en', { numeric: true }) > 0 ? v : '';
+}
+
 // ---- Plan limits, as each program prints them: [{ name, left (percent), at (when it refills, ms) }]
 const span = (mins) => (mins >= 10080 ? 'Week' : mins >= 1440 ? `${Math.round(mins / 1440)} days` : `${Math.round(mins / 60)} hours`);
 const shortFirst = (list) => list.sort((a, b) => a.name.startsWith('Week') - b.name.startsWith('Week'));

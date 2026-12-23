@@ -50,10 +50,11 @@ Trio is an independent project. It isn't made, supported or endorsed by Anthropi
 - In a project folder, Claude and Gemini change files without asking. A command needs your OK the first time; after that, the same command runs without asking in that chat.
 - Claude's changes stay inside the project folder. Gemini's program has no such fence, so keep a backup of anything important.
 - Voice typing uses Windows' own, which sends the sound to Microsoft.
+- Trio asks GitHub for its newest version number when it opens, and at most every 6 hours after that. Nothing from your chats or accounts goes with it.
 
 ## Update or remove
 
-- **Update:** open the newer `TrioSetup.exe`. Your chats stay.
+- **Update:** when a newer version is out, **Update to …** appears at the bottom left. Click it, open the downloaded `TrioSetup.exe` and press **Update**. Your chats stay. Version 1.0.0 doesn't have this notice yet: [download the newest one](https://github.com/memoriesrohit/trio/releases/latest/download/TrioSetup.exe) yourself.
 - **Remove:** Windows Settings > Apps > Trio. Your chats are kept in the folder above until you delete it.
 
 ## For developers

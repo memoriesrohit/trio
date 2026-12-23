@@ -96,6 +96,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .side-foot{border-top:1px solid var(--line);margin:0 -8px;padding:8px 8px 0;display:grid;gap:1px}
 .side-foot>*{display:flex;align-items:center;gap:9px;min-height:33px;padding:0 10px;border:0;border-radius:7px;background:none;color:var(--muted);text-decoration:none;text-align:left}
 .side-foot>*:hover{background:var(--hover);color:var(--text)}
+#update{color:var(--accent);font-weight:500}
 .dev b{font-weight:500;color:var(--text)}
 .dev small{font-size:12px;color:var(--faint);margin-left:auto}
 
@@ -384,6 +385,7 @@ dialog form{display:flex;justify-content:flex-end}
   <input id="find" class="field" type="search" placeholder="Search chats" aria-label="Search all chats" autocomplete="off">
   <ul id="list"></ul>
   <div class="side-foot">
+    <a id="update" href="https://github.com/memoriesrohit/trio/releases/latest/download/TrioSetup.exe" target="_blank" rel="noopener noreferrer" data-i="download" hidden><span></span></a>
     <button id="agentsBtn" type="button" data-i="users">Agents</button>
     <button id="creditsBtn" type="button" data-i="heart">Credits</button>
     <a class="dev" href="https://github.com/memoriesrohit" target="_blank" rel="noopener noreferrer" data-i="github" aria-label="Developer: Rohit Biradar on GitHub (@memoriesrohit)"><b>Rohit Biradar</b><small>@memoriesrohit</small></a>
@@ -1271,6 +1273,13 @@ $('agentsBtn').onclick = () => { $('setup').showModal(); checkAgents(); };
 $('agentsCheck').onclick = () => checkAgents();
 $('setup').addEventListener('close', () => localStorage.setItem('trio-agents-closed', agentsMissing));
 addEventListener('focus', () => $('setup').open && checkAgents()); // back from the sign-in window or browser
+// A newer Trio is out: one row in the sidebar that downloads it
+const checkUpdate = () => api('', undefined, '/api/update').then(({ version }) => {
+  $('update').hidden = !version;
+  $('update').lastChild.textContent = `Update to ${version}`;
+}, () => {});
+$('update').onclick = () => say('When TrioSetup.exe has downloaded, open it and press Update. Your chats stay.');
+addEventListener('focus', checkUpdate); // Trio can stay open for days
 // Theme picker: hovering or arrowing over a theme previews it, clicking keeps it, closing without a pick goes back
 const themes = $('themes'), themeItems = [...themes.querySelectorAll('button')];
 function titleBar() {
@@ -1309,6 +1318,7 @@ syncSwitches();
 
 checkAgents(true);
 modelMenu();
+checkUpdate();
 loadList().then((list) => {
   const pick = list.find((c) => c.id === location.hash.slice(1)) || list[0];
   return pick ? open(pick.id) : newChat();

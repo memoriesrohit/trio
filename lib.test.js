@@ -238,3 +238,8 @@ test('plan limits (texts captured from the real programs) and kinds of trouble',
   for (const e of [{ type: 'assistant', message: { model: '<synthetic>', content: [{ type: 'text', text: 'Out of credits' }] } }, { type: 'result', is_error: true, result: 'Out of credits' }]) L.readClaude(e, st);
   assert.deepEqual([st.text, st.error], ['', 'Out of credits']);
 });
+
+test('updates: only a higher version number counts as newer', () => {
+  assert.deepEqual(['v1.0.10', '1.1.0', 'v2.0.0'].map((t) => L.newer(t, '1.0.9')), ['1.0.10', '1.1.0', '2.0.0']);
+  assert.deepEqual(['v1.0.9', 'v1.0.8', 'v0.9.99', 'v1.1', 'beta', '<b>9.9.9', '', undefined].map((t) => L.newer(t, '1.0.9')), Array(8).fill(''));
+});

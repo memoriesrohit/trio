@@ -6,10 +6,12 @@ $work = Join-Path ([IO.Path]::GetTempPath()) "trio-build-$PID"
 $made = Join-Path $work (Split-Path $Out -Leaf)
 New-Item -ItemType Directory -Force $work | Out-Null
 try {
+  $version = (Get-Content "$PSScriptRoot\..\package.json" -Raw | ConvertFrom-Json).version
+  "[assembly: System.Reflection.AssemblyVersion(`"$version.0`")]" | Set-Content "$work\version.cs"
   & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /target:winexe /platform:x64 /optimize `
     "/out:$made" "/win32icon:$PSScriptRoot\..\trio.ico" "/win32manifest:$PSScriptRoot\Trio.manifest" `
     "/r:$PSScriptRoot\Microsoft.Web.WebView2.Core.dll" "/r:$PSScriptRoot\Microsoft.Web.WebView2.WinForms.dll" `
-    /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:Microsoft.CSharp.dll $more "$PSScriptRoot\$Source"
+    /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:Microsoft.CSharp.dll $more "$work\version.cs" "$PSScriptRoot\$Source"
   if ($LASTEXITCODE) { exit $LASTEXITCODE }
   # antivirus programs hold a program file for up to a minute after it ran or changed
   for ($i = 0; ; $i++) { try { Copy-Item $made $Out -Force; break } catch { if ($i -eq 90) { throw }; Start-Sleep 1 } }
