@@ -515,6 +515,7 @@ const ORDER = ['one', 'all', 'split', 'goal'], NAMES = { claude: 'Claude', gpt: 
 let now = '', fast = false, picked = false, held = false, over = false;
 
 const moving = () => app.getAnimations({ subtree: true });
+const paused = new Set(); // what hold() stopped. The browser's own list drops one that is paused in its last instant, and the demo would wait for it forever
 const wait = (ms) => (fast ? Promise.resolve() : app.animate(null, ms).finished);
 const el = (html) => { const t = document.createElement('template'); t.innerHTML = html; return t.content.firstElementChild; };
 const down = () => log.scrollTo({ top: log.scrollHeight, behavior: fast ? 'auto' : 'smooth' });
@@ -647,7 +648,8 @@ const SCENES = {
 
 const label = () => { play.textContent = over ? 'Replay' : held ? 'Play' : 'Pause'; log.classList.toggle('open', over || held); };
 async function start(name) {
-  for (const a of moving()) a.cancel(); // drops the scene that was playing: its wait ends with an AbortError
+  for (const a of [...moving(), ...paused]) a.cancel(); // drops the scene that was playing: its wait ends with an AbortError
+  paused.clear();
   for (const f of $$('.fly', app)) f.remove();
   list.replaceChildren();
   typed.textContent = '';
@@ -672,7 +674,10 @@ async function start(name) {
     start(ORDER[(ORDER.indexOf(name) + 1) % ORDER.length]);
   } catch (e) { if (e.name !== 'AbortError') throw e; }
 }
-const hold = (on) => { for (const a of moving()) if (a.playState === (on ? 'running' : 'paused')) on ? a.pause() : a.play(); };
+const hold = (on) => {
+  if (on) { for (const a of moving()) if (a.playState === 'running') { a.pause(); paused.add(a); } }
+  else { for (const a of paused) a.play(); paused.clear(); }
+};
 play.onclick = () => {
   if (over) return start(now);
   held = !held;
